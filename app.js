@@ -1,7 +1,7 @@
 // Clinic Template Tool: Excel add-in front end. Analysis lives in engine.js (TE).
 // Clinic Eligibility files use Sohar's own core.js / rules.js (SoharCore / SoharRules, byte-identical copies).
 'use strict';
-const APP_VERSION = '1.3.1';   // bump with every ?v= in taskpane.html
+const APP_VERSION = '1.4.0';   // bump with every ?v= in taskpane.html
 const SC = SoharCore, SR = SoharRules;
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -11,14 +11,14 @@ const days = x => x == null ? '—' : x + (x === 1 ? ' day' : ' days');
 
 const SHEETS = { appt: 'Appointment List', ref: 'Ref', st: 'Slot Types', prov: 'Providers', hist: 'TA 3NA History', eskst: 'PT ESK Status', pcr: 'Payer Credential Rules' };
 const OUT_PREFIX = 'TA ', PT_PREFIX = 'PT ';   // TA tabs are counts only; PT tabs list patients by LASFIR code
-const VIEWS = [['overview', 'Overview'], ['templates', 'Templates'], ['access', 'Access'], ['cadence', 'Cadence'], ['funnel', 'Funnel'], ['recall', 'Recall'], ['visits', 'Visits'], ['impact', 'Provider impact'], ['trends', 'Trends'], ['eligibility', 'Eligibility'], ['benefits', 'Benefits'], ['payers', 'Payers'], ['setup', 'Setup']];
+const VIEWS = [['overview', 'Overview'], ['templates', 'Templates'], ['access', 'Access'], ['cadence', 'Cadence'], ['funnel', 'Funnel'], ['recall', 'Recall'], ['visits', 'Visits'], ['impact', 'Provider impact'], ['pto', 'PTO impact'], ['trends', 'Trends'], ['eligibility', 'Eligibility'], ['benefits', 'Benefits'], ['payers', 'Payers'], ['setup', 'Setup']];
 const VIEW_LABEL = Object.fromEntries(VIEWS);
 // top tabs; a group with more than one visible view gets a sub-tab row
-const NAV = [['schedule', 'Schedule', ['overview', 'templates', 'impact', 'trends', 'visits']], ['patients', 'Patients', ['cadence', 'funnel', 'recall']], ['coverage', 'Coverage', ['eligibility', 'benefits', 'payers', 'access']], ['setup', 'Setup', ['setup']]];
+const NAV = [['schedule', 'Schedule', ['overview', 'templates', 'impact', 'pto', 'trends', 'visits']], ['patients', 'Patients', ['cadence', 'funnel', 'recall']], ['coverage', 'Coverage', ['eligibility', 'benefits', 'payers', 'access']], ['setup', 'Setup', ['setup']]];
 const SE_VIEWS = ['eligibility', 'benefits', 'payers'];   // need a Clinic Eligibility file; every other view but Setup needs the appointment list
 const SE_WORK_TABLE = 'tblClinicWork';   // the Clinic Work table Sohar's clinicPack makes; the admin's Power Automate flow reads it
 const AUTO_SHOW = 'Office.AutoShowTaskpaneWithDocument';
-const S = { view: 'overview', data: null, R: null, f: { from: '', to: '', loc: '', prov: '', sl: '' }, opts: { lateHours: 24, target: 14, asOf: '', releaseHours: 24, convDays: 90, lapsedDays: 60, overdueMult: 1.5, tmsCount: 30, maintDays: 180, matchDays: 10, dayStart: '08:00', dayEnd: '18:00' }, heatMetric: 'fill', trendType: '', impactWhy: '', recallState: 'call', store: null, mode: 'pane', full: false,
+const S = { view: 'overview', data: null, R: null, f: { from: '', to: '', loc: '', prov: '', sl: '' }, opts: { lateHours: 24, target: 14, asOf: '', releaseHours: 24, convDays: 90, lapsedDays: 60, overdueMult: 1.5, tmsCount: 30, maintDays: 180, matchDays: 10, dayStart: '08:00', dayEnd: '18:00' }, heatMetric: 'fill', trendType: '', impactWhy: '', recallState: 'call', pto: { prov: '', from: '', to: '', start: '', end: '', others: true, preserveAdmin: true, weekdaysOnly: true, searchDays: 45, adminTypes: 'admin', maxFill: 50 }, Rall: null, PT: null, store: null, mode: 'pane', full: false,
   SE: null, E: null, sub: {}, sePill: '', seQ: '', seBen: '', users: [], name: '', picking: false, askWho: false, boot: null, theme: '', themeSwap: false };
 
 // ---------- who's using the tool ----------
@@ -457,6 +457,7 @@ function run(){
   });
   runCadence(co);
   runPayerRules();
+  S.Rall = null; ptoRun();
 }
 // ESK visits against the Payer Credential Rules sheet (needs the sheet and a payer column on the report)
 function runPayerRules(){
@@ -789,6 +790,105 @@ function vRecall(){
     <div class="tw" style="max-height:420px"><table><thead><tr><th>Provider</th><th>Slot</th><th>Slot type</th><th>Status</th></tr></thead><tbody>
     ${C.rel.map(x => `<tr><td>${esc(x.prov)}</td><td>${t(x.date, x.min)}</td><td>${esc(x.type)}</td><td>${x.released ? '<span class="chip ok">Open to any visit now</span>' : `Opens ${t(Math.floor(x.enters), Math.round((x.enters % 1) * 1440))}`}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No open slots in or near the window.</td></tr>'}
     </tbody></table></div><div class="small muted" style="margin-top:6px">Open template slots less than ${C.o.releaseHours} business hours away (Mon–Fri, ${TE.hhmm(C.o.dayStart)}–${TE.hhmm(C.o.dayEnd)}), plus the ones that cross into the window by the end of the next business day. Counted from ${t(Math.floor(C.now), Math.round((C.now % 1) * 1440))}.</div></div></div>`;
+}
+
+// ---------- PTO impact ----------
+// Cover can come from any provider, so this runs its own analysis without the page's provider and service-line filters.
+function ptoR(){
+  if (S.Rall) return S.Rall;
+  const d = S.data, co = copts(), f = S.f;
+  if (!f.prov && !f.sl && !f.loc && !f.from && !f.to) return (S.Rall = S.R);
+  S.Rall = TE.analyze({ templates: d.templates.map(t => Object.assign({}, t)), appts: d.ap.rows, ref: d.ref, slotTypes: stRows(), providers: d.prov,
+    opts: { asOf: asOfSerial(), lateHours: +S.opts.lateHours || 24, releaseHours: co.releaseHours, dayStart: co.dayStart, dayEnd: co.dayEnd } });
+  return S.Rall;
+}
+function ptoRun(){
+  const p = S.pto, R = ptoR(); S.PT = null; if (!R || !p.prov || !p.from) return;
+  const P = s => TE.parseDate(s), T = s => s ? TE.parseTime(s) : null, co = copts();
+  const now = S.data.ap.runAt != null && !S.opts.asOf ? S.data.ap.runAt : R.asOf + co.dayStart / 1440;
+  S.PT = TP.impact(R, { prov: p.prov, from: P(p.from), to: P(p.to || p.from), start: T(p.start), end: T(p.end), others: p.others, preserveAdmin: p.preserveAdmin,
+    weekdaysOnly: p.weekdaysOnly, searchDays: +p.searchDays || 45, adminTypes: p.adminTypes || 'admin', maxFill: (+p.maxFill || 50) / 100, now, cred: credOf });
+}
+const hrs = m => { const x = Math.round(m / 6) / 10; return x + (x === 1 ? ' hr' : ' hrs'); };
+const ptoWhen = (d, m) => `${TE.DAYS[TE.dow(d)].slice(0, 3)} ${TE.mdy(d)} ${m == null ? '(no time)' : TE.hhmm(m)}`;
+const ptoSlot = o => `${TE.DAYS[TE.dow(o.date)].slice(0, 3)} ${TE.mdy(o.date)} ${TE.hhmm(o.min)} · ${o.type} · ${o.prov.split(',')[0]}${o.same ? '' : ' (other provider' + (o.credDiff ? ', ' + o.cred : '') + ')'}`;
+function vPto(){
+  const R = ptoR(), p = S.pto, X = S.PT;
+  const provs = R.people.slice().sort((a, b) => (R.tByProv.has(b) - R.tByProv.has(a)) || a.localeCompare(b));
+  const opt = (v, cur, l) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l || v)}</option>`;
+  const ck = (k, l, tip) => `<label class="ck"><input type="checkbox" data-pto="${k}"${p[k] ? ' checked' : ''}> ${l}${tip ? ` <span class="small muted">${tip}</span>` : ''}</label>`;
+  const form = `<div class="card"><h2>PTO impact</h2>
+    <div class="small muted" style="margin-bottom:6px">Pick the provider and the days off. Add a time range for part of a day (3:00–5:00 PM, say); it applies to every day picked.</div>
+    <div class="filters" style="padding:0">
+      <label>Provider<select data-pto="prov">${opt('', p.prov, 'Pick a provider')}${provs.map(x => opt(x, p.prov, x + (R.tByProv.has(x) ? '' : ' (no template)'))).join('')}</select></label>
+      <label>First day off<input type="date" data-pto="from" value="${esc(p.from)}"></label>
+      <label>Last day off<input type="date" data-pto="to" value="${esc(p.to)}" placeholder="same day"></label>
+      <label>From time <span class="muted">(optional)</span><input type="time" data-pto="start" value="${esc(p.start)}" step="900"></label>
+      <label>To time<input type="time" data-pto="end" value="${esc(p.end)}" step="900"></label>
+      <label>Look ahead (days)<input type="number" min="5" max="180" data-pto="searchDays" value="${esc(p.searchDays)}" style="width:80px"></label>
+    </div>
+    <div style="margin-top:6px">${ck('others', 'Offer other providers’ open slots', '(own provider is always first)')}${ck('preserveAdmin', 'Preserve admin time', '(count the admin slots lost and suggest low-use times to move them to)')}${ck('weekdaysOnly', 'Weekdays only')}</div>
+    ${p.preserveAdmin ? `<div class="filters" style="padding:4px 0 0"><label>Admin slot types<input data-pto="adminTypes" value="${esc(p.adminTypes)}" style="width:170px" title="Words matched against the template’s slot type, separated by commas"></label><label>Only times filled at most (%)<input type="number" min="0" max="100" data-pto="maxFill" value="${esc(p.maxFill)}" style="width:80px"></label></div>` : ''}
+  </div>`;
+  if (!p.prov || !p.from) return form;
+  if (!X) return form;
+  if (X.error) return form + `<div class="card"><div class="msg bad">${esc(X.error)}</div></div>`;
+  const win = `${TE.mdy(X.q.from)}${X.q.to !== X.q.from ? ' – ' + TE.mdy(X.q.to) : ''}${X.q.start != null || X.q.end != null ? `, ${TE.hhmm(X.q.start ?? 0)}–${TE.hhmm(X.q.end ?? 1440)}` : ', all day'}`;
+  const k = (l, v, s) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+  const warn = [];
+  if (!X.hasTemplate) warn.push(`<div class="msg warn">${esc(X.q.prov)} has no template here, so template time and admin can’t be counted. Booked visits are still listed.</div>`);
+  if (X.maxD < X.q.to) warn.push(`<div class="msg warn">The appointment list stops at ${TE.mdy(X.maxD)}, before the last day off. Run the NextGen report further out so every booked visit shows up.</div>`);
+  const kpis = `<div class="kpis">${k('Patients to move', num(X.visits.length), X.visits.length ? `${num(X.placed)} with a suggested slot${X.unplaced ? `, <b>${num(X.unplaced)} without</b>` : ''}` : 'nothing booked')}
+    ${k('Clinical time off', hrs(X.clinical.min), `${num(X.clinical.slots)} template slots, ${num(X.clinical.open)} were still open`)}
+    ${k('Admin time lost', hrs(X.admin.min), X.admin.min ? (p.preserveAdmin ? `${hrs(X.adminPlaced)} placed in low-use times` : 'tick Preserve admin to move it') : 'none in the window')}
+    ${X.otherBlocked.slots ? k('Other blocked time', hrs(X.otherBlocked.min), esc(X.otherBlocked.types.join(', ')) + ' (not moved)') : ''}</div>`;
+  const rows = X.visits.map(v => `<tr><td>${code(v.code)}</td><td>${ptoWhen(v.date, v.start)}${v.noTime ? ' <span class="chip warn">no time</span>' : ''}</td><td>${esc(v.event)}</td>
+    <td>${v.pick ? `${esc(ptoSlot(v.pick))}${v.pick.credDiff ? ' <span class="chip warn" data-tip="Check the payer allows this credential">' + esc(v.pick.cred) + '</span>' : ''}` : `<span class="chip bad">No open slot in ${num(X.q.searchDays)} days</span>`}</td>
+    <td class="small">${v.options.filter(o => o !== v.pick).map(o => esc(ptoSlot(o))).join('<br>')}</td></tr>`).join('');
+  const pts = `<div class="card"><h2>Patients to reschedule <span class="chip mute">${esc(win)}</span><span class="sp"></span>${X.visits.length ? '<button class="btn sm primary" data-act="copyPto">Copy list</button><button class="btn sm" data-act="writePto">Write tabs</button>' : ''}</h2>
+    <div class="tw" style="max-height:520px"><table><thead><tr><th>Patient</th><th>Booked visit</th><th>Visit</th><th>Suggested slot</th><th>Other options</th></tr></thead><tbody>
+    ${rows || '<tr><td colspan="5" class="muted">No booked visits in this window.</td></tr>'}</tbody></table></div>
+    <div class="small muted" style="margin-top:6px">Booked (Expected) visits with ${esc(X.q.prov)} that overlap the time off. Suggestions are open template slots whose type takes the visit and that fit its length, through ${TE.mdy(X.horizon)}: the same provider first, then the day closest to the original visit. Each patient gets a different suggested slot, and never one that clashes with their other visits. Cover by another provider is marked; for esketamine, check the payer allows that credential (Access → payer rules).</div></div>`;
+  let adm = '';
+  if (X.admin.min || p.preserveAdmin){
+    adm = `<div class="card"><h2>Admin time <span class="chip mute">${hrs(X.admin.min)} lost</span></h2>
+      ${X.admin.byType.length ? `<div class="tw"><table><thead><tr><th>Slot type</th><th class="n">Slots</th><th class="n">Time</th></tr></thead><tbody>${X.admin.byType.map(t => `<tr><td>${esc(t.type)}</td><td class="n">${num(t.slots)}</td><td class="n">${hrs(t.min)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small muted">No admin slots in the window.</div>'}
+      ${p.preserveAdmin && X.admin.min ? `<h3>Where it could go</h3><div class="tw" style="max-height:360px"><table><thead><tr><th>Day</th><th>Time</th><th>Replaces</th><th class="n">Usually filled</th></tr></thead><tbody>
+        ${X.adminBlocks.map(b => `<tr><td>${TE.DAYS[TE.dow(b.date)].slice(0, 3)} ${TE.mdy(b.date)}</td><td>${TE.hhmm(b.start)}–${TE.hhmm(b.end)}</td><td>${esc(b.types.join(', '))}</td><td class="n">${pct(b.fill)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">No open slot of ${esc(X.q.prov.split(',')[0])}’s is filled ${num(p.maxFill)}% or less of the time.</td></tr>`}
+        </tbody></table></div><div class="small muted" style="margin-top:6px">${esc(X.q.prov.split(',')[0])}’s own open clinical slots through ${TE.mdy(X.horizon)} at a weekday and hour that past weeks mostly left empty (filled ${num(p.maxFill)}% or less, at least 4 past slots), emptiest first, until the lost admin time is covered${X.adminPlaced < X.admin.min ? ` (${hrs(X.admin.min - X.adminPlaced)} still to place)` : ''}. Moving admin there keeps the admin time and takes out template time that wasn’t being used, so utilization goes up. Slots suggested for a patient above are skipped.</div>` : ''}</div>`;
+  }
+  return form + warn.join('') + kpis + pts + adm;
+}
+async function copyPto(){
+  const X = S.PT; if (!X || !X.visits.length) return;
+  const cols = [['Pat Name', v => v.code || '(check name)'], ['Booked visit', v => ptoWhen(v.date, v.start)], ['Visit', v => v.event], ['Suggested slot', v => v.pick ? ptoSlot(v.pick) : 'No open slot'], ['Other options', v => v.options.filter(o => o !== v.pick).map(ptoSlot).join('; ')]];
+  const th = 'style="background:#1f4e79;color:#fff;text-align:left;padding:6px 8px;font-family:Aptos Display,Aptos,Calibri,Arial,sans-serif;border:1px solid #ccc;font-size:12px"';
+  const td = 'style="padding:6px 8px;font-family:Aptos Display,Aptos,Calibri,Arial,sans-serif;border:1px solid #ccc;font-size:12px;vertical-align:top"';
+  const title = `${X.q.prov}: PTO ${TE.mdy(X.q.from)}${X.q.to !== X.q.from ? ' – ' + TE.mdy(X.q.to) : ''}${X.q.start != null || X.q.end != null ? ` ${TE.hhmm(X.q.start ?? 0)}–${TE.hhmm(X.q.end ?? 1440)}` : ''}`;
+  const html = `<p style="margin:0 0 6px;font-family:Aptos,Calibri,Arial,sans-serif"><b>${esc(title)}</b> (${X.visits.length})</p><table style="border-collapse:collapse"><tr>${cols.map(c => `<th ${th}>${esc(c[0])}</th>`).join('')}</tr>${X.visits.map(v => `<tr>${cols.map(c => `<td ${td}>${esc(c[1](v))}</td>`).join('')}</tr>`).join('')}</table>`;
+  const text = `${title}\n${cols.map(c => c[0]).join('\t')}\n${X.visits.map(v => cols.map(c => c[1](v)).join('\t')).join('\n')}\n`;
+  const done = () => toast('ok', `Copied ${X.visits.length} patients.`);
+  try { if (navigator.clipboard && window.ClipboardItem){ await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]); done(); return; } } catch {}
+  const box = document.createElement('div'); box.contentEditable = 'true'; box.style.cssText = 'position:fixed;left:-9999px;top:0'; box.innerHTML = html; document.body.appendChild(box);
+  const rg = document.createRange(); rg.selectNodeContents(box); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(rg);
+  let ok = false; try { ok = document.execCommand('copy'); } catch {}
+  sel.removeAllRanges(); box.remove();
+  if (ok) done(); else toast('bad', 'Couldn’t copy here. Use Write tabs and copy from PT PTO Impact instead.', 9000);
+}
+// PT PTO Impact lists patients by LASFIR code only; TA PTO Admin is counts and times only
+async function writePto(){
+  const X = S.PT; if (!X) return;
+  if (!(await ask('Write PT PTO Impact and TA PTO Admin? PT PTO Impact lists patients by LASFIR code (no names or record numbers), so share this workbook only with people who may see patient-level schedules.', 'Write tabs'))) return;
+  busy(true, 'Writing PTO tabs…');
+  const o = (v, i) => v.options.filter(x => x !== v.pick)[i];
+  await S.store.writeSheet('PT PTO Impact', [['Provider', 'PTO from', 'PTO to', 'Time range', 'LASFIR', 'Visit date', 'Visit time', 'Visit', 'Suggested provider', 'Suggested date', 'Suggested time', 'Slot type', 'Other provider', 'Credential differs', 'Option 2', 'Option 3']]
+    .concat(X.visits.map(v => [X.q.prov, X.q.from, X.q.to, X.q.start != null || X.q.end != null ? `${TE.hhmm(X.q.start ?? 0)}–${TE.hhmm(X.q.end ?? 1440)}` : 'All day', v.code || '(check name)', v.date, TE.hhmm(v.start), v.event,
+      v.pick ? v.pick.prov : 'No open slot', v.pick ? v.pick.date : '', v.pick ? TE.hhmm(v.pick.min) : '', v.pick ? v.pick.type : '', v.pick && !v.pick.same ? 'Yes' : '', v.pick && v.pick.credDiff ? v.pick.cred : '',
+      o(v, 0) ? ptoSlot(o(v, 0)) : '', o(v, 1) ? ptoSlot(o(v, 1)) : ''])), { numFmt: { 1: 'm/d/yyyy', 2: 'm/d/yyyy', 5: 'm/d/yyyy', 9: 'm/d/yyyy' } });
+  await S.store.writeSheet('TA PTO Admin', [['Provider', 'Kind', 'Date', 'From', 'To', 'Slot type', 'Minutes', 'Usually filled']]
+    .concat(X.admin.byType.map(t => [X.q.prov, 'Admin lost', '', '', '', t.type, t.min, '']))
+    .concat(X.adminBlocks.map(b => [X.q.prov, 'Move admin to', b.date, TE.hhmm(b.start), TE.hhmm(b.end), b.types.join(', '), b.end - b.start, Math.round(b.fill * 100) / 100])), { numFmt: { 2: 'm/d/yyyy', 7: '0%' } });
+  busy(false); toast('ok', 'Wrote PT PTO Impact and TA PTO Admin.');
 }
 
 function payerCard(){
@@ -1262,12 +1362,12 @@ function render(){
   if (!S.data) { $('#app').innerHTML = bootHTML(); return; }
   if (mustPick()) { $('#app').innerHTML = pickHTML(); const f = $('#whoNew'); if (f && !S.users.length) f.focus(); return; }
   const view = currentView(); const se = SE_VIEWS.includes(view);
-  const body = { overview: vOverview, templates: vTemplates, access: vAccess, cadence: vCadence, funnel: vFunnel, recall: vRecall, visits: vVisits, impact: vImpact, trends: vTrends, eligibility: vEligibility, benefits: vBenefits, payers: vPayers, setup: vSetup }[view]();
+  const body = { overview: vOverview, templates: vTemplates, access: vAccess, cadence: vCadence, funnel: vFunnel, recall: vRecall, visits: vVisits, impact: vImpact, pto: vPto, trends: vTrends, eligibility: vEligibility, benefits: vBenefits, payers: vPayers, setup: vSetup }[view]();
   $('#app').innerHTML = `<header class="top"><div class="bar"><div class="brand"><span class="dot" title="Clinic Template Tool ${esc(APP_VERSION)}">CT</span><span class="bname">Clinic Template Tool</span>${S.mode === 'dialog' ? '<span class="du-home"></span>' : ''}<small>${S.R && !se ? `${S.R.tByProv.size} templates · ${num(S.data.ap.rows.length)} visits` : ''}</small></div>
     ${S.name ? `<button class="whoami" data-act="switchUser" title="Switch user"><b>${esc(S.name)}</b><small>Switch user</small></button>` : ''}
     ${toolsHTML()}</div>
     ${navHTML(view)}
-    ${se ? seHeadHTML() : S.R && view !== 'setup' ? filtersHTML() : ''}</header><main>${body}</main>`;
+    ${se ? seHeadHTML() : S.R && view !== 'setup' && view !== 'pto' ? filtersHTML() : ''}</header><main>${body}</main>`;
 }
 
 // ---------- actions ----------
@@ -1299,6 +1399,8 @@ document.addEventListener('click', async e => {
     else if (act === 'dlManifest') downloadManifest();
     else if (act === 'copyOutreach') await copyOutreach();
     else if (act === 'writePatients') await writePatientTabs();
+    else if (act === 'copyPto') await copyPto();
+    else if (act === 'writePto') await writePto();
     else if (act === 'sePill'){ S.sePill = S.sePill === a.dataset.v ? '' : a.dataset.v; renderKeepFocus(); }
     else if (act === 'seBen'){ S.seBen = S.seBen === a.dataset.v ? '' : a.dataset.v; renderKeepFocus(); }
     else if (act === 'seNote') seNoteDialog(a.dataset.m);
@@ -1330,6 +1432,7 @@ document.addEventListener('input', e => { const t = e.target; if (t.dataset && t
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.dataset.f){ S.f[t.dataset.f] = t.value; run(); render(); return; }
+  if (t.dataset.pto){ const k = t.dataset.pto; S.pto[k] = t.type === 'checkbox' ? t.checked : t.value; if (k === 'from' && (!S.pto.to || S.pto.to < t.value)) S.pto.to = t.value; ptoRun(); render(); return; }
   if (t.dataset.o){ S.opts[t.dataset.o] = t.type === 'number' ? +t.value : t.value; await S.store.setDoc('ctOpts', S.opts); run(); render(); return; }
   const act = t.dataset.act;
   try {

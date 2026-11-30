@@ -86,7 +86,7 @@ function loadApp(Excel, extra){
   const later = (f, ms) => { const h = setTimeout(f, ms); if (h.unref) h.unref(); return h; };
   const sandbox = { console, setTimeout: later, clearTimeout, Excel, Office: undefined, window: {}, location: { href: 'https://x/taskpane.html', search: '' },
     document: { querySelector: s => els[s] || (els[s] = el()), querySelectorAll: () => [], addEventListener(k, f){ (on[k] = on[k] || []).push(f); }, createElement: el, head: el() } };
-  sandbox.TE = require('../engine.js'); sandbox.TC = require('../cadence.js'); sandbox.PayerRules = PR; sandbox.SoharCore = C; sandbox.SoharRules = R; sandbox.self = sandbox;
+  sandbox.TE = require('../engine.js'); sandbox.TC = require('../cadence.js'); sandbox.TP = require('../pto.js'); sandbox.PayerRules = PR; sandbox.SoharCore = C; sandbox.SoharRules = R; sandbox.self = sandbox;
   Object.assign(sandbox, extra || {});
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;this.__api = { OfficeStore, RemoteStore, RELAY_OPS, S, prepare, reload, render, seWrite, shownViews, navGroups, currentView };', sandbox);
@@ -228,14 +228,14 @@ test('nav: groups with sub-tabs; a clinic file shows only the Sohar views unless
   const plain = x => JSON.parse(JSON.stringify(x));   // arrays from the app's vm realm
   const groups = s => plain(api.navGroups(s).map(g => [g.k, g.views]));
   // no clinic file: the same views as before
-  assert.deepEqual(plain(api.shownViews(st({ R: {} }))), ['overview', 'templates', 'access', 'cadence', 'funnel', 'recall', 'visits', 'impact', 'trends', 'setup']);
-  assert.deepEqual(groups(st({ R: {} })), [['schedule', ['overview', 'templates', 'impact', 'trends', 'visits']], ['patients', ['cadence', 'funnel', 'recall']], ['coverage', ['access']], ['setup', ['setup']]]);
+  assert.deepEqual(plain(api.shownViews(st({ R: {} }))), ['overview', 'templates', 'access', 'cadence', 'funnel', 'recall', 'visits', 'impact', 'pto', 'trends', 'setup']);
+  assert.deepEqual(groups(st({ R: {} })), [['schedule', ['overview', 'templates', 'impact', 'pto', 'trends', 'visits']], ['patients', ['cadence', 'funnel', 'recall']], ['coverage', ['access']], ['setup', ['setup']]]);
   assert.equal(api.currentView(st({})), 'setup', 'no data yet: Setup');
   assert.equal(api.currentView(st({ R: {}, view: 'recall' })), 'recall');
   // clinic file
   assert.deepEqual(groups(st({ SE: {} })), [['coverage', ['eligibility', 'benefits', 'payers']], ['setup', ['setup']]]);
   assert.equal(api.currentView(st({ SE: {}, view: 'overview' })), 'eligibility');
-  assert.deepEqual(groups(st({ SE: {}, opts: { templates: 'On' } })).map(g => g[1].length), [5, 3, 4, 1]);
+  assert.deepEqual(groups(st({ SE: {}, opts: { templates: 'On' } })).map(g => g[1].length), [6, 3, 4, 1]);
   assert.equal(api.currentView(st({ SE: {}, opts: { templates: 'On' }, view: 'overview' })), 'eligibility', 'template views need the appointment list');
   assert.equal(api.currentView(st({ SE: {}, R: {}, opts: { templates: 'On' }, view: 'overview' })), 'overview');
 });

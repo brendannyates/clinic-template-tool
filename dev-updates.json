@@ -1,6 +1,14 @@
 {
   "updates": [
     {
+      "id": "2026-11-30-pto-impact",
+      "date": "2026-11-30",
+      "bullets": [
+        "New: Schedule → PTO impact. Pick a provider and the days off (or a time range, like 3–5 PM) to see which booked patients need to move and a suggested open slot for each.",
+        "New: Preserve admin counts the admin time the PTO takes out and suggests times that usually sit empty to move it to."
+      ]
+    },
+    {
       "id": "2026-11-12-bell-static",
       "date": "2026-11-12",
       "bullets": [
