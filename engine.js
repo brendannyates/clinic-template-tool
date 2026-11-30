@@ -381,7 +381,13 @@
       appts.push(x);
     }
 
-    // lay the templates over the calendar
+    // lay the templates over the calendar, with the template exceptions (exceptions.js) on top: a closure or a provider's time off
+    // closes the slots it covers (they count like PTO), admin time turns them into admin, and coverage that works the absent
+    // provider's template moves those slots to the covering provider (replacing that provider's own slots that day)
+    const EX = (input.exceptions || []).filter(e => e && e.status !== 'Removed');
+    const exAt = (prov, d, min, len) => { let hit = null; for (const e of EX){ if (d < e.from || d > e.to || (!e.closed && e.provider !== prov)) continue;
+      if ((e.start != null || e.end != null) && !(min < (e.end ?? 1440) && (e.start ?? 0) < min + len)) continue; if (e.closed) return e; if (!hit) hit = e; } return hit; };
+    const moved = new Map();   // covering provider|date -> slots taken over from the absent provider
     const slots = []; const slotIdx = new Map(); const unknownTypes = new Map();
     const horizon = maxD;
     for (const [prov, list] of tByProv){
@@ -394,10 +400,23 @@
         for (const s of day){
           const st = slotTypeOf(stMap, s.type); if (st.unknown) unknownTypes.set(s.type, (unknownTypes.get(s.type) || 0) + 1);
           const sl = { prov, date: d, min: s.min, len: s.len, type: st.type, st, tpl: t, occ: [], nonpt: null, pto: false };
+          const e = EX.length ? exAt(prov, d, s.min, s.len) : null;
+          if (e){
+            sl.ex = e;
+            if (e.kind === 'admin'){ if (st.kind === 'clinical'){ sl.st = { type: 'Admin (exception)', kind: 'blocked', terms: [], any: false }; sl.type = sl.st.type; sl.wasType = st.type; } }
+            else if (!e.closed && e.cov && e.useTpl){ sl.prov = e.cov; sl.covering = prov; const k = e.cov + '|' + d; if (!moved.has(k)) moved.set(k, []); moved.get(k).push(sl); continue; }
+            else sl.pto = true;
+          }
           arr.push(sl); slots.push(sl);
         }
         arr.sort((a, b) => a.min - b.min); slotIdx.set(key, arr);
       }
+    }
+    // coverage on the absent provider's template: those slots replace the covering provider's own that day
+    for (const [k, list] of moved){
+      const own = slotIdx.get(k) || []; const drop = new Set(own);
+      for (let i = slots.length - 1; i >= 0; i--) if (drop.has(slots[i])) slots.splice(i, 1);
+      slots.push(...list); slotIdx.set(k, list.slice().sort((a, b) => a.min - b.min));
     }
     // place each visit into the slots it overlaps
     const exceptions = [];
@@ -529,7 +548,7 @@
       offMix,
       exceptions: exceptions.sort((a, b) => a.date - b.date || (a.time || 0) - (b.time || 0)),
       hasLate: allAppts.some(a => a.cancelAt != null), hasBooked: allAppts.some(a => a.booked != null),
-      slotCount: slots.length, apptCount: appts.length, slots, appts, stMap, ref,
+      slotCount: slots.length, apptCount: appts.length, slots, appts, stMap, ref, tplExceptions: EX,
     };
   }
 

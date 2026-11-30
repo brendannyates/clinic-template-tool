@@ -68,7 +68,7 @@ main{padding:6px 28px 40px;max-width:1500px}
   .page{height:auto;overflow:visible;min-width:0}
   .top{flex-wrap:wrap}.top .right{margin-left:auto}
   .rail{flex-direction:row;align-items:center;overflow-x:auto;padding:8px 10px;gap:4px;position:sticky;top:0}
-  .rail .brand{padding:0 6px 0 2px}.rail .brand .bname,.rail .brand small{display:none}
+  .rail .brand{padding:0 6px 0 2px;flex:none}.rail .brand .bname,.rail .brand small{display:none}
   .rail .rgrp,.rail .item.view,.rail .spacer{display:none}
   .rail .grp-btn{display:flex;width:auto;white-space:nowrap}
   nav.tabs.sub{display:flex}
@@ -203,6 +203,13 @@ details.more summary{cursor:pointer;font-size:12.5px;color:var(--muted)}
 @media (prefers-reduced-motion:reduce){.spinner{animation-duration:2.4s}}
 @media(max-width:520px){.kpi .v{font-size:19px} th,td{padding:4px 6px}}
 @media(max-width:760px){.filters{padding:0 12px 10px}}
+/* template builder grid */
+table.bgrid td.bcell{min-width:92px;max-width:140px;white-space:normal;vertical-align:top;border:2px solid var(--surface);border-radius:8px;padding:4px 6px;font-size:12.5px;line-height:1.2}
+table.bgrid td.bcell b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+table.bgrid td.bcell small{color:var(--muted);font-size:11.5px}
+table.bgrid td.bcell.low{box-shadow:inset 0 0 0 1.5px var(--warn);border-style:dashed}
+table.bgrid td.bcell.chg{box-shadow:inset 0 0 0 2px var(--accent)}
+.kpi[data-act]:hover{box-shadow:inset 0 0 0 1.5px var(--accent),var(--shadow)}
 </style>
 </head>
 <body>
@@ -214,6 +221,10 @@ details.more summary{cursor:pointer;font-size:12.5px;color:var(--muted)}
 <script src="engine.js?v=1.4.0"></script>
 <script src="cadence.js?v=1.4.0"></script>
 <script src="pto.js?v=1.4.0"></script>
+<script src="exceptions.js?v=1.4.0"></script>
+<script src="access.js?v=1.4.0"></script>
+<script src="builder.js?v=1.4.0"></script>
+<script src="callouts.js?v=1.4.0"></script>
 <script src="payer-rules.js?v=1.4.0"></script>
 <script src="core.js?v=1.4.0"></script>
 <script src="rules.js?v=1.4.0"></script>

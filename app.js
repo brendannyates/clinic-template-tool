@@ -9,12 +9,12 @@ const pct = (x, d = 0) => x == null || isNaN(x) ? '—' : (x * 100).toFixed(d) +
 const num = x => x == null || isNaN(x) ? '—' : Math.round(x).toLocaleString();
 const days = x => x == null ? '—' : x + (x === 1 ? ' day' : ' days');
 
-const SHEETS = { appt: 'Appointment List', ref: 'Ref', st: 'Slot Types', prov: 'Providers', hist: 'TA 3NA History', eskst: 'PT ESK Status', pcr: 'Payer Credential Rules' };
+const SHEETS = { appt: 'Appointment List', ref: 'Ref', st: 'Slot Types', prov: 'Providers', hist: 'TA 3NA History', eskst: 'PT ESK Status', pcr: 'Payer Credential Rules', ex: 'Template Exceptions', co: 'Call-out Tracker', wl: 'Waitlist' };
 const OUT_PREFIX = 'TA ', PT_PREFIX = 'PT ';   // TA tabs are counts only; PT tabs list patients by LASFIR code
-const VIEWS = [['overview', 'Overview'], ['templates', 'Templates'], ['access', 'Access'], ['cadence', 'Cadence'], ['funnel', 'Funnel'], ['recall', 'Recall'], ['visits', 'Visits'], ['impact', 'Provider impact'], ['pto', 'PTO impact'], ['trends', 'Trends'], ['eligibility', 'Eligibility'], ['benefits', 'Benefits'], ['payers', 'Payers'], ['setup', 'Setup']];
+const VIEWS = [['overview', 'Overview'], ['templates', 'Templates'], ['access', 'Access'], ['cadence', 'Cadence'], ['funnel', 'Funnel'], ['recall', 'Recall'], ['visits', 'Visits'], ['impact', 'Provider impact'], ['trends', 'Trends'], ['exceptions', 'Time off & closures'], ['pto', 'PTO impact'], ['callouts', 'Call-outs & waitlist'], ['builder', 'Template builder'], ['contract', 'Contract check'], ['demand', 'Access demand'], ['tmsday', 'TMS same-day'], ['eligibility', 'Eligibility'], ['benefits', 'Benefits'], ['payers', 'Payers'], ['setup', 'Setup']];
 const VIEW_LABEL = Object.fromEntries(VIEWS);
 // top tabs; a group with more than one visible view gets a sub-tab row
-const NAV = [['schedule', 'Schedule', ['overview', 'templates', 'impact', 'pto', 'trends', 'visits']], ['patients', 'Patients', ['cadence', 'funnel', 'recall']], ['coverage', 'Coverage', ['eligibility', 'benefits', 'payers', 'access']], ['setup', 'Setup', ['setup']]];
+const NAV = [['schedule', 'Schedule', ['overview', 'templates', 'impact', 'trends', 'visits']], ['planning', 'Planning', ['exceptions', 'pto', 'callouts', 'builder', 'contract']], ['patients', 'Patients', ['cadence', 'funnel', 'recall', 'tmsday']], ['coverage', 'Access', ['demand', 'access', 'eligibility', 'benefits', 'payers']], ['setup', 'Setup', ['setup']]];
 const SE_VIEWS = ['eligibility', 'benefits', 'payers'];   // need a Clinic Eligibility file; every other view but Setup needs the appointment list
 const SE_WORK_TABLE = 'tblClinicWork';   // the Clinic Work table Sohar's clinicPack makes; the admin's Power Automate flow reads it
 const AUTO_SHOW = 'Office.AutoShowTaskpaneWithDocument';
@@ -402,7 +402,7 @@ function cfgRows(values, spec){
 const SPEC = {
   ref: { event: /^event$/i, resType: /^resource/i, sched: /schedule\s*class/i, cls: /^event\s*class/i, sl: /^service\s*line/i, elig: /eligible/i, role: /^role$/i },
   st: { type: /^slot\s*type$|^type$/i, kind: /^kind$/i, accepts: /^accepts?/i, notes: /^notes?$/i },
-  prov: { name: /^nextgen|^provider$/i, label: /template\s*label|^label$/i, cred: /^cred/i, include: /^include/i },
+  prov: { name: /^nextgen|^provider$/i, label: /template\s*label|^label$/i, cred: /^cred/i, include: /^include/i, clinical: /^clinical\s*(hrs|hours)/i, admin: /^admin\s*(hrs|hours)/i },
   hist: { date: /^snapshot/i, prov: /^provider$/i, type: /^slot\s*type$/i, next: /^next/i, third: /^3na/i, open: /^open/i },
 };
 // Clinic Eligibility file: central Sohar's export for one clinic, unpacked with Sohar's own rules.js. Clinic Work = the clinic's edits.
@@ -424,12 +424,16 @@ function prepare(raw){
     names: raw.names || [], hidden: raw.hidden || [], grids: raw.grids || {}, templates, ap,
     ref: cfgRows(raw.cfg.ref, SPEC.ref), refExists: !!raw.cfg.ref,
     st: cfgRows(raw.cfg.st, SPEC.st), stExists: !!raw.cfg.st,
-    prov: cfgRows(raw.cfg.prov, SPEC.prov).map(p => ({ name: String(p.name || '').trim(), label: String(p.label || '').trim(), cred: String(p.cred || '').trim(), include: p.include })), provExists: !!raw.cfg.prov,
+    prov: cfgRows(raw.cfg.prov, SPEC.prov).map(p => ({ name: String(p.name || '').trim(), label: String(p.label || '').trim(), cred: String(p.cred || '').trim(), include: p.include, clinical: p.clinical === '' || p.clinical == null ? null : +p.clinical, admin: p.admin === '' || p.admin == null ? null : +p.admin })), provExists: !!raw.cfg.prov,
+    // template exceptions (time off, call-outs, admin time, closures): every row, removed ones too, so a save keeps them
+    exAll: TX.parse(raw.cfg.ex, { keepRemoved: true }), exExists: !!raw.cfg.ex,
+    coRows: raw.cfg.co || [], wlRows: raw.cfg.wl || [],
     eskStatus: raw.cfg.eskst ? TC.readEskStatus(raw.cfg.eskst) : null,
     payerRules: raw.cfg.pcr ? PayerRules.read(raw.cfg.pcr) : null,
     hist: cfgRows(raw.cfg.hist, SPEC.hist).map(h => ({ date: TE.parseDate(h.date), prov: String(h.prov || ''), type: String(h.type || ''), next: h.next === '' ? null : +h.next, third: h.third === '' ? null : +h.third, open: +h.open || 0 })),
   };
 }
+const activeEx = () => ((S.data && S.data.exAll) || []).filter(e => e.status !== 'Removed');
 const stRows = () => S.data.st.length ? S.data.st : TE.DEFAULT_SLOT_TYPES.map(r => ({ type: r[0], kind: r[1], accepts: r[2] }));
 function asOfSerial(){ const o = TE.parseDate(S.opts.asOf); if (o != null) return o; const r = S.data && S.data.ap && S.data.ap.runAt; return r != null ? Math.floor(r) : TE.todaySerial(); }
 // cadence and recall settings, with the defaults from the spec
@@ -442,13 +446,13 @@ function run(){
   const d = S.data; if (!d || !d.ap || d.ap.error){ S.R = null; S.C = null; return; }
   const f = S.f; const P = s => TE.parseDate(s); const co = copts();
   S.R = TE.analyze({
-    templates: d.templates.map(t => Object.assign({}, t)), appts: d.ap.rows, ref: d.ref, slotTypes: stRows(), providers: d.prov,
+    templates: d.templates.map(t => Object.assign({}, t)), appts: d.ap.rows, ref: d.ref, slotTypes: stRows(), providers: d.prov, exceptions: activeEx(),
     opts: { asOf: asOfSerial(), from: P(f.from), to: P(f.to), lateHours: +S.opts.lateHours || 24, provs: f.prov ? new Set([f.prov]) : null, locs: f.loc ? new Set([f.loc]) : null, sls: f.sl ? new Set([f.sl]) : null,
       releaseHours: co.releaseHours, dayStart: co.dayStart, dayEnd: co.dayEnd },
   });
   runCadence(co);
   runPayerRules();
-  S.Rall = null; ptoRun();
+  S.Rall = null; ptoRun(); runPlanning(); S.EXV = null;
 }
 // ESK visits against the Payer Credential Rules sheet (needs the sheet and a payer column on the report)
 function runPayerRules(){
@@ -770,7 +774,7 @@ function vRecall(){
       <button class="btn sm primary" data-act="copyOutreach">Copy outreach list</button><label class="btn sm">Import ESK status…<input type="file" accept=".csv,.xlsx,.xls" data-act="importEskStatus" hidden></label><button class="btn sm" data-act="writePatients">Write patient tabs</button></h2>
     <div class="row" style="margin-bottom:6px">${Object.keys(STATE).filter(k => counts[k]).map(k => `<span class="small">${stateChip(k)} ${num(counts[k])}</span>`).join('')}${eskLine}</div>
     <div class="tw" style="max-height:520px"><table><thead><tr><th>Patient</th><th>Provider</th><th>Service line</th><th>Clinic</th><th>Last seen</th><th class="n">Days since</th><th class="n">Usual interval</th><th>State</th><th>Since then</th><th>Next booked</th><th>ESK Tracker</th><th>Return date</th><th>Pause reason</th></tr></thead><tbody>
-    ${pick.slice(0, 500).map(r => `<tr><td>${code(r.code)}</td><td>${esc(r.prov)}</td><td>${esc(r.bucket)}</td><td>${esc(r.loc)}</td><td>${TE.mdy(r.last)}</td><td class="n">${num(r.daysSince)}</td><td class="n">${r.exp == null ? '—' : r.exp + ' d'}</td><td>${stateChip(r.state)}</td><td>${r.post ? `<span class="chip warn">${esc(r.post)}</span>` : ''}</td><td>${r.next != null ? TE.mdy(r.next) : ''}</td><td class="small">${esc(r.tracker)}</td><td>${r.ret != null ? TE.mdy(r.ret) : ''}</td><td class="small">${esc(r.reason)}</td></tr>`).join('') || '<tr><td colspan="13" class="muted">Nobody in this group.</td></tr>'}
+    ${pick.slice(0, 500).map(r => `<tr><td>${code(r.code)}</td><td>${esc(r.prov)}</td><td>${esc(r.bucket)}</td><td>${esc(r.loc)}</td><td>${TE.mdy(r.last)}</td><td class="n">${num(r.daysSince)}</td><td class="n">${r.exp == null ? '—' : r.exp + ' d'}</td><td>${stateChip(r.state)}</td><td>${r.post ? `<span class="chip warn">${esc(r.post)}</span>` : ''}</td><td>${r.next != null ? TE.mdy(r.next) + (S.CO && S.CO.pills.has(r.key + '|' + r.next) ? ' ' + pillOf('info', 'Call-out', 'Rescheduled because of a provider call-out') : '') : ''}</td><td class="small">${esc(r.tracker)}</td><td>${r.ret != null ? TE.mdy(r.ret) : ''}</td><td class="small">${esc(r.reason)}</td></tr>`).join('') || '<tr><td colspan="13" class="muted">Nobody in this group.</td></tr>'}
     </tbody></table></div>${pick.length > 500 ? `<div class="small muted">Showing 500 of ${num(pick.length)}. Write patient tabs for the full list.</div>` : ''}
     <div class="small muted" style="margin-top:6px">As of ${TE.mdy(S.R.asOf)}. Overdue = more than ${C.o.overdueMult}× the service line’s usual return interval since the last kept visit, with nothing booked. Lapsed = over ${C.o.lapsedDays} days. TMS counts as completed after ${C.o.tmsCount} treatments and a follow-up, and comes back as maintenance due after ${C.o.maintDays} days. Paused and discontinued come from the ESK Tracker import; an overdue ESK patient the tracker doesn’t list is unaccounted. “Since then” flags a no-show or cancel after the last kept visit.</div></div>
   <div class="cols"><div class="card"><h2>Open slots for the call list <span class="chip mute">next ${C.o.matchDays} business days</span></h2>
@@ -789,7 +793,7 @@ function ptoR(){
   if (S.Rall) return S.Rall;
   const d = S.data, co = copts(), f = S.f;
   if (!f.prov && !f.sl && !f.loc && !f.from && !f.to) return (S.Rall = S.R);
-  S.Rall = TE.analyze({ templates: d.templates.map(t => Object.assign({}, t)), appts: d.ap.rows, ref: d.ref, slotTypes: stRows(), providers: d.prov,
+  S.Rall = TE.analyze({ templates: d.templates.map(t => Object.assign({}, t)), appts: d.ap.rows, ref: d.ref, slotTypes: stRows(), providers: d.prov, exceptions: activeEx(),
     opts: { asOf: asOfSerial(), lateHours: +S.opts.lateHours || 24, releaseHours: co.releaseHours, dayStart: co.dayStart, dayEnd: co.dayEnd } });
   return S.Rall;
 }
@@ -836,7 +840,9 @@ function vPto(){
   const rows = X.visits.map(v => `<tr><td>${code(v.code)}</td><td>${ptoWhen(v.date, v.start)}${v.noTime ? ' <span class="chip warn">no time</span>' : ''}</td><td>${esc(v.event)}</td>
     <td>${v.pick ? `${esc(ptoSlot(v.pick))}${v.pick.credDiff ? ' <span class="chip warn" data-tip="Check the payer allows this credential">' + esc(v.pick.cred) + '</span>' : ''}` : `<span class="chip bad">No open slot in ${num(X.q.searchDays)} days</span>`}</td>
     <td class="small">${v.options.filter(o => o !== v.pick).map(o => esc(ptoSlot(o))).join('<br>')}</td></tr>`).join('');
-  const pts = `<div class="card"><h2>Patients to reschedule <span class="chip mute">${esc(win)}</span><span class="sp"></span>${X.visits.length ? '<button class="btn sm primary" data-act="copyPto">Copy list</button><button class="btn sm" data-act="writePto">Write tabs</button>' : ''}</h2>
+  const saved = p.exId ? (S.data.exAll || []).find(e => e.id === p.exId) : null;
+  const exLine = `<div class="card"><div class="row">${saved ? `${pillOf('ok', 'Saved as ' + saved.type)} <span class="small muted">${esc(saved.status)} · these slots are closed on every page. Track each patient under Call-outs & waitlist.</span>` : `<span class="small muted">Planning only so far. Save it to close these slots everywhere and track each patient’s reschedule.</span><span class="sp" style="flex:1"></span><select data-pto="exType">${['PTO', 'Half day PTO', 'Call out', 'Leave'].map(t => optOf(t, p.exType || (X.q.start != null ? 'Half day PTO' : 'PTO'))).join('')}</select><button class="btn sm primary" data-act="ptoSaveEx">Save as time off</button>`}</div></div>`;
+  const pts = exLine + `<div class="card"><h2>Patients to reschedule <span class="chip mute">${esc(win)}</span><span class="sp"></span>${X.visits.length ? '<button class="btn sm primary" data-act="copyPto">Copy list</button><button class="btn sm" data-act="writePto">Write tabs</button>' : ''}</h2>
     <div class="tw" style="max-height:520px"><table><thead><tr><th>Patient</th><th>Booked visit</th><th>Visit</th><th>Suggested slot</th><th>Other options</th></tr></thead><tbody>
     ${rows || '<tr><td colspan="5" class="muted">No booked visits in this window.</td></tr>'}</tbody></table></div>
     <div class="small muted" style="margin-top:6px">Booked (Expected) visits with ${esc(X.q.prov)} that overlap the time off. Suggestions are open template slots whose type takes the visit and that fit its length, through ${TE.mdy(X.horizon)}: the same provider first, then the day closest to the original visit. Each patient gets a different suggested slot, and never one that clashes with their other visits. Cover by another provider is marked; for esketamine, check the payer allows that credential (Access → payer rules).</div></div>`;
@@ -846,7 +852,7 @@ function vPto(){
       ${X.admin.byType.length ? `<div class="tw"><table><thead><tr><th>Slot type</th><th class="n">Slots</th><th class="n">Time</th></tr></thead><tbody>${X.admin.byType.map(t => `<tr><td>${esc(t.type)}</td><td class="n">${num(t.slots)}</td><td class="n">${hrs(t.min)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small muted">No admin slots in the window.</div>'}
       ${p.preserveAdmin && X.admin.min ? `<h3>Where it could go</h3><div class="tw" style="max-height:360px"><table><thead><tr><th>Day</th><th>Time</th><th>Replaces</th><th class="n">Usually filled</th></tr></thead><tbody>
         ${X.adminBlocks.map(b => `<tr><td>${TE.DAYS[TE.dow(b.date)].slice(0, 3)} ${TE.mdy(b.date)}</td><td>${TE.hhmm(b.start)}–${TE.hhmm(b.end)}</td><td>${esc(b.types.join(', '))}</td><td class="n">${pct(b.fill)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">No open slot of ${esc(X.q.prov.split(',')[0])}’s is filled ${num(p.maxFill)}% or less of the time.</td></tr>`}
-        </tbody></table></div><div class="small muted" style="margin-top:6px">${esc(X.q.prov.split(',')[0])}’s own open clinical slots through ${TE.mdy(X.horizon)} at a weekday and hour that past weeks mostly left empty (filled ${num(p.maxFill)}% or less, at least 4 past slots), emptiest first, until the lost admin time is covered${X.adminPlaced < X.admin.min ? ` (${hrs(X.admin.min - X.adminPlaced)} still to place)` : ''}. Moving admin there keeps the admin time and takes out template time that wasn’t being used, so utilization goes up. Slots suggested for a patient above are skipped.</div>` : ''}</div>`;
+        </tbody></table></div>${X.adminBlocks.length ? '<div class="row" style="margin-top:8px"><button class="btn sm primary" data-act="ptoAdminEx">Add these as admin time</button><span class="small muted">Saves each block as an Admin time exception: those slots become admin on the template, so the admin hours are kept.</span></div>' : ''}<div class="small muted" style="margin-top:6px">${esc(X.q.prov.split(',')[0])}’s own open clinical slots through ${TE.mdy(X.horizon)} at a weekday and hour that past weeks mostly left empty (filled ${num(p.maxFill)}% or less, at least 4 past slots), emptiest first, until the lost admin time is covered${X.adminPlaced < X.admin.min ? ` (${hrs(X.admin.min - X.adminPlaced)} still to place)` : ''}. Moving admin there keeps the admin time and takes out template time that wasn’t being used, so utilization goes up. Slots suggested for a patient above are skipped.</div>` : ''}</div>`;
   }
   return form + warn.join('') + kpis + pts + adm;
 }
@@ -880,6 +886,420 @@ async function writePto(){
     .concat(X.admin.byType.map(t => [X.q.prov, 'Admin lost', '', '', '', t.type, t.min, '']))
     .concat(X.adminBlocks.map(b => [X.q.prov, 'Move admin to', b.date, TE.hhmm(b.start), TE.hhmm(b.end), b.types.join(', '), b.end - b.start, Math.round(b.fill * 100) / 100])), { numFmt: { 2: 'm/d/yyyy', 7: '0%' } });
   busy(false); toast('ok', 'Wrote PT PTO Impact and TA PTO Admin.');
+}
+
+// ---------- time off & closures (template exceptions) ----------
+// Same model as the IVK Tracker's time off and coverage, plus a time window. Each exception closes (or turns to admin) the template
+// slots it covers on every page; the template grids and visit history don't change. Entered here by hand for now (a Rippling report
+// import comes later); each one stays flagged until it is submitted and NextGen shows the PTO.
+const EX_BLANK = () => ({ id: '', type: 'PTO', provider: '', from: '', to: '', start: '', end: '', cov: '', useTpl: false, status: 'Pending', submitted: '', note: '' });
+function exValidation(){
+  const d = S.data, R = S.R; if (!d || !d.ap || d.ap.error) return null;
+  const span = (p, day) => { if (!R) return null; const l = R.slots.filter(s => (s.prov === p || s.covering === p) && s.date === day && s.st.kind === 'clinical'); return l.length ? l.reduce((n, s) => n + s.len, 0) : (R.tByProv.has(p) ? 0 : null); };
+  return TX.validate(activeEx(), d.ap.rows, d.ref, { today: asOfSerial(), daySpan: span });
+}
+// booked visits (Expected) an exception displaces: with that provider, or with anyone on a closure day
+function exVisits(e){
+  const R = S.R; if (!R) return [];
+  return R.appts.filter(a => a.kind === 'pt' && a.status === 'Expected' && a.date >= e.from && a.date <= e.to && (e.closed || a.prov === e.provider) && (a.start == null || TX.covers(e, a.start, a.dur || 30)) && e.kind !== 'admin');
+}
+const exPill = st => { const p = TX.STATE_PILL[st] || ['mute', st, '']; return `<span class="chip ${p[0]}" data-tip="${esc(p[2])}">${esc(p[1])}</span>`; };
+const typePill = e => `<span class="chip ${e.closed ? 'bad' : e.kind === 'admin' ? 'info' : e.type === 'Call out' ? 'warn' : 'mute'}">${esc(e.type)}</span>`;
+function vExceptions(){
+  const R = S.R, f = S.exf || (S.exf = EX_BLANK()), V = S.EXV = exValidation();
+  const today = asOfSerial(), past = !!S.exPast;
+  const provs = (R ? R.people : []).slice().sort((a, b) => (R.tByProv.has(b) - R.tByProv.has(a)) || a.localeCompare(b));
+  const opt = (v, cur, l) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l || v)}</option>`;
+  const closed = f.type === 'Clinic closed';
+  const form = `<div class="card"><h2>${f.id ? 'Change this exception' : 'Add time off, a call-out or a closure'}</h2>
+    <div class="small muted" style="margin-bottom:8px">An exception sits on top of the provider’s template: the slots it covers close (or become admin) on every page, from Access to PTO impact, without changing the template grid or visit history. Leave the times blank for whole days.</div>
+    <div class="filters" style="padding:0">
+      <label>Type<select data-exf="type">${TX.TYPES.map(t => opt(t.type, f.type)).join('')}</select></label>
+      ${closed ? '' : `<label>Provider<select data-exf="provider">${opt('', f.provider, 'Pick a provider')}${provs.map(p => opt(p, f.provider)).join('')}</select></label>`}
+      <label>From<input type="date" data-exf="from" value="${esc(f.from)}"></label>
+      <label>To<input type="date" data-exf="to" value="${esc(f.to)}"></label>
+      <label>Start time <span class="muted">(optional)</span><input type="time" step="900" data-exf="start" value="${esc(f.start)}"></label>
+      <label>End time<input type="time" step="900" data-exf="end" value="${esc(f.end)}"></label>
+    </div>
+    ${closed || f.type === 'Admin time' ? '' : `<div class="filters" style="padding:8px 0 0">
+      <label>Who covers <span class="muted">(optional)</span><select data-exf="cov">${opt('', f.cov, 'Nobody')}${provs.filter(p => p !== f.provider).map(p => opt(p, f.cov)).join('')}</select></label>
+      ${f.cov ? `<label class="ck" style="align-self:center"><input type="checkbox" data-exf="useTpl"${f.useTpl ? ' checked' : ''}> Works ${esc((f.provider || 'the absent provider').split(',')[0])}’s template that day <span class="small muted">(else keeps their own)</span></label>` : ''}</div>`}
+    <div class="filters" style="padding:8px 0 0">
+      <label>Status<select data-exf="status">${TX.STATUSES.filter(x => x !== 'Removed').map(x => opt(x, f.status)).join('')}</select></label>
+      <label>Submitted on<input type="date" data-exf="submitted" value="${esc(f.submitted)}"></label>
+      <label style="flex:1;min-width:180px">Note<input data-exf="note" value="${esc(f.note)}" placeholder="Rippling request, reason, who asked"></label>
+    </div>
+    <div class="row" style="margin-top:10px"><button class="btn primary" data-act="exSave">${f.id ? 'Save changes' : 'Add exception'}</button>${f.id || f.from ? '<button class="btn" data-act="exClear">Clear</button>' : ''}${f.from && (f.provider || closed) && f.type !== 'Admin time' ? '<button class="btn" data-act="exImpact">See who’s affected</button>' : ''}</div></div>`;
+  if (!V) return form;
+  const rows = V.rows.filter(r => past || r.e.to >= today - 7).sort((a, b) => a.e.from - b.e.from || String(a.e.provider).localeCompare(b.e.provider));
+  const k = (l, v, s, cls = '') => `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+  const up = V.rows.filter(r => r.e.to >= today);
+  const notIn = up.filter(r => r.state === 'not-in-ng' || r.state === 'differs').length;
+  const closures = up.filter(r => r.e.closed);
+  const kpis = `<div class="kpis">${k('Coming up', num(up.length), `${num(up.filter(r => !r.e.closed).length)} provider, ${num(closures.length)} closure${closures.length === 1 ? '' : 's'}`)}
+    ${k('Needs follow-up', num(V.pending), 'pending, or not matching NextGen')}${k('Not in NextGen', num(notIn), 'submitted, NextGen differs or is missing')}
+    ${k('In NextGen, not entered', num(V.orphans.length), 'PTO booked with no exception here')}</div>`;
+  const list = `<div class="card"><h2>Exceptions <span class="chip mute">${num(rows.length)}</span><span class="sp"></span><label class="ck" style="margin:0"><input type="checkbox" data-act="exPast"${past ? ' checked' : ''}> Show older</label></h2>
+    <div class="tw"><table><thead><tr><th>Dates</th><th>Time</th><th>Provider</th><th>Type</th><th>Coverage</th><th>Status</th><th>NextGen</th><th class="n">Visits to move</th><th></th></tr></thead><tbody>
+    ${rows.map(r => { const e = r.e, n = e.to >= today ? exVisits(e).filter(a => a.date >= today).length : null;
+      return `<tr><td>${esc(TX.datesText(e))}</td><td>${esc(TX.windowText(e))}</td><td>${esc(e.closed ? 'Everyone (clinic closed)' : e.provider)}</td><td>${typePill(e)}</td>
+      <td class="small">${e.cov ? `${esc(e.cov.split(',')[0])}${e.useTpl ? ' <span class="chip mute">on their template</span>' : ''}` : ''}</td>
+      <td><span class="chip ${e.status === 'Pending' ? 'warn' : 'mute'}">${esc(e.status)}</span>${e.submitted ? `<div class="small muted">${TE.mdy(e.submitted)}</div>` : ''}</td>
+      <td>${exPill(r.state)}${r.missing.length && r.missing.length < r.days.length ? `<div class="small muted">missing ${r.missing.map(d => TE.mdy(d)).slice(0, 3).join(', ')}${r.missing.length > 3 ? '…' : ''}</div>` : ''}</td>
+      <td class="n">${n == null ? '—' : n ? `<button class="btn sm" data-act="exImpact" data-id="${esc(e.id)}">${num(n)}</button>` : '0'}</td>
+      <td style="white-space:nowrap"><button class="btn sm" data-act="exEdit" data-id="${esc(e.id)}">Edit</button>${e.status === 'Pending' && !e.closed ? ` <button class="btn sm" data-act="exSubmitted" data-id="${esc(e.id)}">Submitted</button>` : ''} <button class="btn sm" data-act="exRemove" data-id="${esc(e.id)}" aria-label="Remove">✕</button></td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No exceptions yet. Add a provider’s time off or a clinic closure above.</td></tr>'}
+    </tbody></table></div>
+    <div class="small muted" style="margin-top:6px">PTO, half days and leave are <b>validated</b> once they’re submitted (or approved) and NextGen has PTO booked on every weekday of them, inside the time window when there is one. Call-outs, admin time and closures aren’t booked as PTO, so NextGen isn’t checked for them.</div></div>`;
+  const orph = V.orphans.length ? `<div class="card"><h2>PTO in NextGen with no exception here <span class="chip bad">${num(V.orphans.length)}</span></h2>
+    <div class="tw"><table><thead><tr><th>Provider</th><th>Dates</th><th>Time</th><th>NextGen events</th><th></th></tr></thead><tbody>
+    ${V.orphans.map((g, i) => `<tr><td>${esc(g.prov)}</td><td>${TE.mdy(g.from)}${g.to !== g.from ? ' – ' + TE.mdy(g.to) : ''}</td><td>${g.start != null ? `${TE.hhmm(g.start)}–${TE.hhmm(g.end)}` : 'All day'}</td><td class="small">${esc([...new Set(g.list.map(a => a.event))].join(', '))}</td><td><button class="btn sm" data-act="exAdopt" data-i="${i}">Add as exception</button></td></tr>`).join('')}
+    </tbody></table></div><div class="small muted" style="margin-top:6px">From 30 days back. Adding one fills the form above as Submitted; check the dates and save.</div></div>` : '';
+  const cl = closures.map(r => ({ e: r.e, list: exVisits(r.e).filter(a => a.date >= today) })).filter(x => x.list.length);
+  const clash = cl.length ? `<div class="card"><h2>Visits still booked on closure days</h2>${cl.map(x => `<h3>${esc(TX.datesText(x.e))}${x.e.note ? ' · ' + esc(x.e.note) : ''}</h3><div class="tw"><table><tbody>${x.list.map(a => `<tr><td>${code(TE.lasfir(a.pt))}</td><td>${ptoWhen(a.date, a.start)}</td><td>${esc(a.prov)}</td><td>${esc(a.event)}</td></tr>`).join('')}</tbody></table></div>`).join('')}</div>` : '';
+  return form + kpis + list + orph + clash;
+}
+function exFormFrom(e){
+  return { id: e.id, type: e.type, provider: e.closed ? '' : e.provider, from: TE.iso(e.from), to: TE.iso(e.to), start: e.start == null ? '' : hm24(e.start), end: e.end == null ? '' : hm24(e.end), cov: e.cov || '', useTpl: !!e.useTpl, status: e.status, submitted: e.submitted != null ? TE.iso(e.submitted) : '', note: e.note || '' };
+}
+const hm24 = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+// the whole tab is written back each save, every row kept (removed ones too). A clinic file never gets a new sheet.
+async function exWrite(list, msg){
+  if (S.SE && !S.data.exExists) throw new Error('This is a clinic file from Sohar, so a new tab can’t be added. Keep time off in the template workbook.');
+  busy(true, 'Saving time off…');
+  await S.store.writeSheet(SHEETS.ex, TX.toRows(list), { keepFormat: true, numFmt: { 3: 'm/d/yyyy', 4: 'm/d/yyyy', 10: 'm/d/yyyy' } });
+  busy(false); toast('ok', msg); await reload();
+}
+async function exSave(){
+  const f = S.exf, closed = f.type === 'Clinic closed';
+  const from = TE.parseDate(f.from), to = TE.parseDate(f.to || f.from), st = f.start ? TE.parseTime(f.start) : null, en = f.end ? TE.parseTime(f.end) : null;
+  if (from == null) throw new Error('Pick the first day.');
+  if (!closed && !f.provider) throw new Error('Pick the provider.');
+  if (to < from) throw new Error('The last day is before the first.');
+  if (st != null && en != null && en <= st) throw new Error('The end time is before the start time.');
+  const t = TX.typeOf(f.type);
+  const e = { id: f.id || TX.newId(), provider: closed ? TX.CLOSED : f.provider, closed, type: t.type, kind: t.kind, from, to, start: st, end: en, cov: closed ? '' : f.cov, useTpl: !!f.cov && !!f.useTpl,
+    status: f.status, submitted: f.submitted ? TE.parseDate(f.submitted) : (f.status !== 'Pending' ? TE.todaySerial() : null), source: 'Manual', note: f.note, by: S.name || '', updated: new Date().toISOString() };
+  const list = S.data.exAll.filter(x => x.id !== e.id).concat([e]);
+  S.exf = EX_BLANK();
+  await exWrite(list, `${f.id ? 'Saved' : 'Added'} ${e.type.toLowerCase()} for ${closed ? 'the clinic' : e.provider.split(',')[0]}, ${TX.datesText(e)}.`);
+}
+async function exSet(id, ch, msg){
+  const list = S.data.exAll.map(x => x.id === id ? Object.assign({}, x, ch, { by: S.name || x.by, updated: new Date().toISOString() }) : x);
+  await exWrite(list, msg);
+}
+// open PTO impact for an exception (or the form): the provider, days and window carry over
+function exToImpact(e){
+  if (e.closed){ toast('info', 'PTO impact looks at one provider. The visits on closure days are listed under Time off & closures.'); return; }
+  Object.assign(S.pto, { prov: e.provider, from: TE.iso(e.from), to: TE.iso(e.to), start: e.start == null ? '' : hm24(e.start), end: e.end == null ? '' : hm24(e.end), exId: e.id || '' });
+  S.view = 'pto'; ptoRun(); render(); window.scrollTo(0, 0);
+}
+
+// ---------- planning runs (after every analysis) ----------
+// Call-outs, the waitlist and the contract check use the unfiltered analysis: cover and openings can be with anyone.
+function runPlanning(){
+  const d = S.data; S.CO = null; S.CK = null; S.WL = []; S.WLM = [];
+  if (!d || !S.R) return;
+  try {
+    const R = ptoR();
+    S.CO = TO.build(R, activeEx(), TO.readTracker(d.coRows), { asOf: R.asOf });
+    S.CK = TB.contract(R, d.prov);
+    S.WL = TO.readWaitlist(d.wlRows, { keepRemoved: true });
+    const co = copts(); const now = d.ap.runAt != null && !S.opts.asOf ? d.ap.runAt : R.asOf + co.dayStart / 1440;
+    S.WLM = TO.matchWaitlist(R, S.WL, { now, refMap: R.ref });
+  } catch (e){ console.error(e); }
+}
+const pillOf = (cls, label, tip) => `<span class="chip ${cls}"${tip ? ` data-tip="${esc(tip)}"` : ''}>${esc(label)}</span>`;
+const kpi = (l, v, s, act) => `<div class="kpi${act ? '" style="cursor:pointer' : ''}"${act ? ` data-act="${act}"` : ''}><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+const optOf = (v, cur, l) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(l == null ? v : l)}</option>`;
+const provList = R => R.people.slice().sort((a, b) => (R.tByProv.has(b) - R.tByProv.has(a)) || a.localeCompare(b));
+
+// ---------- access demand ----------
+function vDemand(){
+  const R = ptoR(), C = S.C, p = S.dm || (S.dm = { sl: '', prov: '', weeks: 8 });
+  if (!C) return needPatients();
+  const A = S.DM = TA.demand(R, C, { weeks: +p.weeks || 8, sl: p.sl, prov: p.prov });
+  const t = A.tiles;
+  const form = `<div class="card"><div class="filters" style="padding:0">
+    <label>Service line<select data-dm="sl">${optOf('', p.sl, 'Every service line')}${A.buckets.map(b => optOf(b, p.sl)).join('')}</select></label>
+    <label>Provider<select data-dm="prov">${optOf('', p.prov, 'Everyone')}${provList(R).filter(x => R.tByProv.has(x)).map(x => optOf(x, p.prov)).join('')}</select></label>
+    <label>Weeks<select data-dm="weeks">${[4, 6, 8, 12, 16].map(w => optOf(w, p.weeks)).join('')}</select></label>
+    <span class="sp" style="flex:1"></span><button class="btn sm" data-act="expXlsx">Export Excel</button><button class="btn sm" data-act="expHtml">Interactive HTML</button><button class="btn sm" data-act="expPrint">Print / PDF</button></div></div>`;
+  const tiles = `<div class="kpis">${kpi('Scheduled out 4 weeks', pct(t.through4), `of ${num(A.live)} patients in care`)}${kpi('Open slots, next 4 weeks', num(t.open4), `${num(t.booked4)} booked`)}
+    ${kpi('Projected need, next 4 weeks', num(t.need4), 'visits due, not booked')}${kpi('Consults booked', num(t.consults4), `${num(t.starts4)} starts`)}${t.closed4 ? kpi('Closed by time off', num(t.closed4), 'slots, next 4 weeks') : ''}</div>`;
+  const gap = r => r.beyond ? '<span class="muted" data-tip="The NextGen report ends before this week">report ends</span>' : r.gap < 0 ? pillOf('bad', `${r.gap}`, 'More projected need than open slots') : r.gap <= 2 ? pillOf('warn', `+${r.gap}`) : `<span class="muted">+${r.gap}</span>`;
+  const table = `<div class="card"><h2>Week by week <span class="chip mute">${esc(p.sl || 'every service line')}${p.prov ? ' · ' + esc(p.prov.split(',')[0]) : ''}</span></h2>
+    <div class="tw"><table><thead><tr><th>Week of (Sun)</th><th class="n">Template slots</th><th class="n">Booked</th><th class="n">Open</th><th class="n">Closed</th><th class="n">Projected need</th><th class="n">Open − need</th><th class="n">Scheduled through</th><th class="n">Consults</th><th class="n">Starts</th></tr></thead><tbody>
+    ${A.rows.map(r => `<tr${r.beyond ? ' class="muted"' : ''}><td>${TE.mdy(r.week)}</td>${barCell(r.slots, Math.max(...A.rows.map(x => x.slots), 1), num(r.slots))}<td class="n">${num(r.booked)}</td><td class="n">${num(r.open)}</td><td class="n">${r.closed ? num(r.closed) : ''}</td><td class="n">${num(r.need)}</td><td class="n">${gap(r)}</td><td class="n">${pct(r.through)}</td><td class="n">${r.consults || ''}</td><td class="n">${r.starts || ''}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="small muted" style="margin-top:6px">Template slots take the service line (flex slots count for every line they take), with time off, call-outs and closures already closed. Projected need: each patient in care (booked, not due, overdue or maintenance on Recall) keeps their service line’s usual return interval from their last booked visit, or from their last kept visit when nothing is booked (overdue ones are due now). Scheduled through: the share of those patients booked that week or later. Visits booked on chairs (TMS treatments) aren’t on provider templates, so they aren’t in Booked.</div></div>`;
+  return form + tiles + table;
+}
+
+// ---------- TMS same-day ----------
+function vTmsDay(){
+  const d = S.data, f = S.f, P = s => TE.parseDate(s);
+  const T = S.TMS = TA.tmsSameDay(d.ap.rows, d.ref, { from: P(f.from), to: P(f.to), locs: f.loc ? new Set([f.loc]) : null, asOf: S.R.asOf });
+  const g = (title, rows, label) => `<div class="card"><h2>${title}</h2><div class="tw"><table><thead><tr><th>${label}</th><th class="n">Patients</th><th class="n">Days</th><th class="n">Treatments</th><th class="n">Upcoming days</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td>${esc(label === 'Week of' ? TE.mdy(+r.key) : r.key)}</td><td class="n">${num(r.patients)}</td>${barCell(r.days, Math.max(...rows.map(x => x.days), 1), num(r.days))}<td class="n">${num(r.treatments)}</td><td class="n">${num(r.upcoming)}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">None.</td></tr>`}</tbody></table></div></div>`;
+  const kp = `<div class="kpis">${kpi('Patients', num(T.patients), `of ${num(T.allPatients)} with TMS treatments`)}${kpi('Days with 2+', num(T.days.length), `${num(T.days.filter(x => !x.past).length)} still to come`)}
+    ${kpi('Extra treatments', num(T.days.reduce((n, x) => n + x.n - 1, 0)), 'beyond one a day')}${kpi('Payers', num(T.byPayer.length), d.ap.has.payer ? 'with same-day treatments' : 'add Payer Name to the report')}</div>`;
+  const list = `<div class="card"><h2>By patient and day <span class="sp"></span><button class="btn sm" data-act="copyTms">Copy list</button></h2><div class="tw" style="max-height:480px"><table><thead><tr><th>Patient</th><th>Day</th><th class="n">Treatments</th><th>Times</th><th class="n">Gap</th><th>Chairs</th><th>Payer</th><th>Clinic</th><th>Status</th></tr></thead><tbody>
+    ${T.days.slice(0, 500).map(x => `<tr><td>${code(x.code)}</td><td>${TE.DAYS[TE.dow(x.date)].slice(0, 3)} ${TE.mdy(x.date)}</td><td class="n">${x.n}</td><td class="small">${x.times.map(m => TE.hhmm(m)).join(', ')}</td><td class="n">${x.gap == null ? '—' : x.gap + ' min'}</td><td class="small">${esc(x.resources.join(', '))}</td><td>${esc(x.payer)}</td><td>${esc(x.loc)}</td><td class="small">${esc([...new Set(x.statuses)].join(', '))}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No patient has two TMS treatments on one day in this range.</td></tr>'}
+    </tbody></table></div><div class="small muted" style="margin-top:6px">TMS treatments (service line TMS, role Treatment on the Ref tab, chairs included), not cancelled, in the page’s date range and location. Two or more for one patient (by MRN, else name) on one day counts once per day. Gap is minutes between the first two.</div></div>`;
+  return kp + `<div class="cols">${g('By clinic', T.byLoc, 'Clinic')}${g('By payer', T.byPayer, 'Payer')}</div>` + `<div class="cols">${g('By clinic and payer', T.byLocPayer, 'Clinic · payer')}${g('By week', T.byWeek, 'Week of')}</div>` + list;
+}
+
+// ---------- template builder ----------
+function vBuilder(){
+  const R = ptoR(), C = S.C, b = S.bd || (S.bd = { prov: '', weeks: 12, low: 35, toType: '', hours: 4, mode: 'convert', from: '', conv: '', vpw: '', chairs: '', eff: '' });
+  const withTpl = provList(R).filter(x => R.tByProv.has(x));
+  if (!b.prov && withTpl.length) b.prov = withTpl[0];
+  const head = `<div class="card"><div class="small muted" style="margin-bottom:8px">Build a baseline from how each template slot was actually used, by weekday and time, against the mix of visits by service line and visit type. Then plan growth: add hours of a slot type (say, interventional) and see which slots convert, what the other service lines lose, and what has to grow to keep the new time full.</div>
+    <div class="filters" style="padding:0"><label>Provider<select data-bd="prov">${withTpl.map(x => optOf(x, b.prov)).join('')}</select></label>
+    <label>Look back (weeks)<select data-bd="weeks">${[4, 8, 12, 16, 26].map(w => optOf(w, b.weeks)).join('')}</select></label>
+    <label>Low use at or under (%)<input type="number" min="0" max="100" data-bd="low" value="${esc(b.low)}" style="width:80px"></label></div></div>`;
+  if (!C) return head + needPatients();
+  if (!b.prov) return head + '<div class="card"><div class="msg info">No template grids link to a provider yet.</div></div>';
+  const B = S.BD = TB.baseline(R, { prov: b.prov, weeks: +b.weeks || 12, lowUse: (+b.low || 0) / 100, vs: C.v.list, rc: C.rc });
+  if (B.error) return head + `<div class="card"><div class="msg bad">${esc(B.error)}</div></div>`;
+  // growth inputs, pre-filled from the funnel (consult -> start) and cadence (visits a patient a week)
+  const clin = [...R.stMap.values()].filter(t => t.kind === 'clinical').map(t => t.type);
+  if (!b.toType) b.toType = clin.find(t => /esk|mt|interventional|ivk/i.test(t)) || clin[0] || '';
+  const G = b.hours ? S.GR = TB.growth(R, B, { toType: b.toType, hours: +b.hours, mode: b.mode, from: b.from, conv: b.conv !== '' ? (+b.conv) / 100 : defConv(b.prov, b.toType, B), visitsPerPtWk: +b.vpw || defVpw(b.toType, B, C), chairs: +b.chairs || 0, others: othersAt(R, b.prov, b.toType), contract: provContract(b.prov) }) : null;
+  const k = `<div class="kpis">${kpi('Clinical', B.clinicalHrs.toFixed(1) + ' hrs', 'a week on the template')}${kpi('Admin', B.adminHrs.toFixed(1) + ' hrs', provContract(b.prov).admin != null ? `contract ${provContract(b.prov).admin} hrs` : 'a week')}
+    ${kpi('Low-use time', B.convertibleHrs.toFixed(1) + ' hrs', `filled ${b.low}% or less over ${B.weeks} weeks`)}${kpi('Kept visits', num(B.keptTotal), `last ${B.weeks} weeks`)}</div>`;
+  const mix = `<div class="card"><h2>Mix: what the template offers, what was kept, what patients need</h2><div class="tw"><table><thead><tr><th>Service line</th><th class="n">Slots a week</th><th class="n">Only this line</th><th class="n">Hours</th><th class="n">Kept a week</th><th class="n">Share of kept</th><th class="n">Need a week</th><th class="n">Use</th>${G && !G.error ? '<th class="n">Slots after</th><th class="n">Use after</th>' : ''}</tr></thead><tbody>
+    ${(G && !G.error ? G.after : B.mix).map(m => `<tr><td>${esc(m.bucket)}${m.interventional ? ' ' + pillOf('info', 'Interventional') : ''}</td><td class="n">${num(m.slotsAny)}</td><td class="n">${num(m.slotsOnly)}</td><td class="n">${m.hoursAny.toFixed(1)}</td><td class="n">${m.keptWk.toFixed(1)}</td>${barCell(m.keptShare, 1, pct(m.keptShare))}<td class="n">${m.needWk ? m.needWk.toFixed(1) : '—'}</td><td class="n">${pct(m.slotsAny ? m.keptWk / m.slotsAny : null)}</td>${G && !G.error ? `<td class="n">${num(m.slotsAfter)}${m.gain ? ` <span class="chip ok">+${m.gain}</span>` : m.lost ? ` <span class="chip warn">−${m.lost}</span>` : ''}</td><td class="n">${pct(m.utilAfter)}${m.short ? ' ' + pillOf('bad', 'short') : ''}</td>` : ''}</tr>`).join('')}
+    </tbody></table></div><div class="small muted" style="margin-top:6px">Slots a week: template slots whose type takes the line (flex slots count for each line they take). Need a week: patients in care with this provider × 7 ÷ their usual return interval (Cadence).</div></div>`;
+  const grid = builderGrid(B, G && !G.error ? G : null);
+  const gform = `<div class="card"><h2>Growth and conversion</h2><div class="filters" style="padding:0">
+    <label>Slot type to add<select data-bd="toType">${clin.map(t => optOf(t, b.toType)).join('')}</select></label>
+    <label>Hours a week<input type="number" min="0" step="0.5" data-bd="hours" value="${esc(b.hours)}" style="width:80px"></label>
+    <label>How<select data-bd="mode">${optOf('convert', b.mode, 'Convert existing slots')}${optOf('add', b.mode, 'Add new hours')}</select></label>
+    ${b.mode === 'add' ? '' : `<label>Take from<select data-bd="from">${optOf('', b.from, 'Lowest use first')}${B.mix.map(m => optOf(m.bucket, b.from)).join('')}</select></label>`}
+    <label>Consult → start (%)<input type="number" min="0" max="100" data-bd="conv" value="${esc(b.conv)}" placeholder="${(() => { const c = defConv(b.prov, b.toType, B); return c ? Math.round(c * 100) : 'Funnel'; })()}" style="width:90px"></label>
+    <label>Visits / patient / week<input type="number" min="0" step="0.5" data-bd="vpw" value="${esc(b.vpw)}" placeholder="${defVpw(b.toType, B, C).toFixed(1)}" style="width:90px"></label>
+    <label>Chairs (optional)<input type="number" min="0" data-bd="chairs" value="${esc(b.chairs)}" style="width:80px"></label></div>
+    ${G && G.error ? `<div class="msg bad">${esc(G.error)}</div>` : G ? `
+    <div class="kpis" style="margin-top:12px">${kpi('Adds', `${G.hours.toFixed(1)} hrs`, `${num(G.slotsAdded)} ${esc(G.toType)} slots a week`)}${kpi('Converts', num(G.picks.length), 'slots (emptiest first)')}
+      ${kpi('Visits displaced', Object.values(G.displaced).reduce((n, x) => n + x, 0).toFixed(1), 'a week, at past use')}${kpi('Patients to fill it', G.patients.toFixed(1), `in ${esc(G.target)}`)}</div>
+    ${G.flags.length ? `<h3>What to plan for</h3><ul class="ins">${G.flags.map(f => `<li>${f.bad ? pillOf('bad', 'Bottleneck') : pillOf('warn', 'Watch')} <b>${esc(f.what)}</b><br><span class="small muted">${esc(f.why)}</span></li>`).join('')}</ul>` : ''}
+    ${G.picks.length ? `<h3>Slots to convert</h3><div class="tw" style="max-height:300px"><table><thead><tr><th>Day</th><th>Time</th><th>Now</th><th>Becomes</th><th class="n">Used</th><th>What filled it</th></tr></thead><tbody>${G.picks.map(c => `<tr><td>${TE.DAYS[c.dow]}</td><td>${TE.hhmm(c.min)}</td><td>${esc(c.type)}</td><td>${esc(G.toType)}</td><td class="n">${pct(c.fill)}</td><td class="small">${esc(Object.entries(c.mix).map(([k, v]) => `${k} ${v}`).join(', ') || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="row" style="margin-top:10px"><label class="small muted">Effective from<input type="date" data-bd="eff" value="${esc(b.eff)}" style="margin-left:6px"></label><button class="btn primary" data-act="bdProposal">Save as a proposal tab</button></div>
+    <div class="small muted" style="margin-top:6px">The proposal is written as a “TA Proposal …” tab in the template layout, so it doesn’t change anything yet. To make it the provider’s template from that date, rename the tab without “TA ” (it becomes a revision with that Effective From).</div>` : ''}</div>`;
+  return head + k + gform + grid + mix;
+}
+function provContract(n){ const p = (S.data.prov || []).find(x => x.name === n); return { clinical: p && p.clinical != null ? p.clinical : null, admin: p && p.admin != null ? p.admin : null }; }
+function defConv(prov, type, B){
+  const C = S.C; if (!C || !C.fun) return null; const st = TE.slotTypeOf(ptoR().stMap, type);
+  const lines = [...B.samples.entries()].filter(([, s]) => TE.accepts(st, s)).map(([k]) => k);
+  const r = C.fun.find(x => x.prov === prov && lines.includes(x.sl) && x.rate != null) || C.fun.find(x => lines.includes(x.sl) && x.rate != null);
+  return r ? r.rate : null;
+}
+function defVpw(type, B, C){
+  const st = TE.slotTypeOf(ptoR().stMap, type); const lines = [...B.samples.entries()].filter(([, s]) => TE.accepts(st, s)).map(([k]) => k);
+  const r = C.cad.rows.find(x => x.prov === 'All providers' && lines.includes(x.bucket) && x.median);
+  return r ? Math.max(0.25, Math.round(7 / r.median * 4) / 4) : 1;
+}
+function othersAt(R, prov, type){
+  const m = new Map(); for (const [p, list] of R.tByProv){ if (p === prov) continue; const t = TB.versionOn(R, p, R.asOf); if (!t) continue; for (const c of t.slots) if (String(c.type).toLowerCase() === String(type).toLowerCase()){ const k = c.dow + '|' + c.min; m.set(k, (m.get(k) || 0) + 1); } }
+  return m;
+}
+// the week as a grid: each slot's type, how full it ran, and (with a plan) what it becomes
+function builderGrid(B, G){
+  const cells = G ? G.proposed : B.cells; const days = [...new Set(cells.map(c => c.dow))].sort(); const times = [...new Set(cells.map(c => c.min))].sort((a, b) => a - b);
+  const at = (d, m) => cells.find(c => c.dow === d && c.min === m);
+  const tile = c => { if (!c) return '<td></td>'; const f = c.fill;
+    const bg = c.kind !== 'clinical' ? 'var(--surface-3)' : f == null ? 'transparent' : `color-mix(in srgb,var(--accent) ${Math.round(8 + f * 40)}%,var(--surface))`;
+    return `<td class="bcell${c.changed ? ' chg' : ''}${c.convertible && !c.changed ? ' low' : ''}" style="background:${bg}" data-tip="${esc(`${c.was ? c.was + ' → ' : ''}${c.type} · used ${f == null ? '—' : Math.round(f * 100) + '%'} of ${c.n}${c.dominant ? ' · mostly ' + c.dominant : ''}`)}"><b>${esc(c.type)}</b><small>${c.kind === 'clinical' ? (f == null ? '—' : pct(f)) + (c.dominant ? ' · ' + esc(c.dominant) : '') : ''}</small></td>`; };
+  return `<div class="card"><h2>${G ? 'Proposed week' : 'Baseline week'} <span class="chip mute">${esc(B.tpl.label)}${B.tpl.effFrom != null ? ' · from ' + TE.mdy(B.tpl.effFrom) : ''}</span><span class="sp"></span><span class="small muted">${G ? 'Outlined: converted' : 'Dashed: low use'} · shade: how full it ran</span></h2>
+    <div class="tw"><table class="bgrid"><thead><tr><th>Time</th>${days.map(d => `<th>${TE.DAYS[d].slice(0, 3)}</th>`).join('')}</tr></thead><tbody>
+    ${times.map(m => `<tr><td class="small muted">${TE.hhmm(m)}</td>${days.map(d => tile(at(d, m))).join('')}</tr>`).join('')}</tbody></table></div></div>`;
+}
+async function bdProposal(){
+  const B = S.BD, G = S.GR; if (!B || !G || G.error) return;
+  if (S.SE) throw new Error('This is a clinic file from Sohar, so a new tab can’t be added.');
+  const t = B.tpl, days = [1, 2, 3, 4, 5].filter(d => G.proposed.some(c => c.dow === d)), times = [...new Set(G.proposed.map(c => c.min))].sort((a, b) => a - b);
+  const eff = TE.parseDate(S.bd.eff) || TE.todaySerial();
+  const label = t.label || B.prov.split(',')[0];
+  const aoa = [[`${label} (proposal: +${G.hours.toFixed(1)} hrs ${G.toType})`], ['Effective From:', eff], ['Location:', t.location || ''], ['Last Modified:', TE.todaySerial()], ['Provider:'].concat(days.map(() => label)), ['Time'].concat(days.map(d => TE.DAYS[d]))]
+    .concat(times.map(m => [TE.hhmm(m)].concat(days.map(d => { const c = G.proposed.find(x => x.dow === d && x.min === m); return c ? c.type : ''; }))))
+    .concat([[], ['Changes'], ['Day', 'Time', 'Was', 'Becomes', 'Used']].concat(G.picks.map(c => [TE.DAYS[c.dow], TE.hhmm(c.min), c.type, G.toType, Math.round((c.fill || 0) * 100) + '%'])));
+  const name = ('TA Proposal ' + label).slice(0, 31);
+  busy(true, 'Writing the proposal…'); await S.store.writeSheet(name, aoa, { numFmt: { 1: 'm/d/yyyy' } }); busy(false);
+  toast('ok', `Wrote “${name}”. Rename it without “TA ” to make it ${label}’s template from ${TE.mdy(eff)}.`, 9000);
+}
+
+// ---------- contract check ----------
+function vContract(){
+  const R = ptoR(), K = S.CK, V = S.EXV || (S.EXV = exValidation());
+  const edits = S.ck || (S.ck = {});
+  const rowsP = provList(R).filter(p => R.tByProv.has(p));
+  const val = (p, k) => edits[p + '|' + k] != null ? edits[p + '|' + k] : (provContract(p)[k] ?? '');
+  const byProv = new Map((K ? K.rows : []).map(r => [r.prov, r]));
+  const table = `<div class="card"><h2>Contracted hours a week <span class="sp"></span><button class="btn sm primary" data-act="ckSave"${Object.keys(edits).length ? '' : ' disabled'}>Save to Providers tab</button></h2>
+    <div class="tw"><table><thead><tr><th>Provider</th><th class="n">Clinical (contract)</th><th class="n">Admin (contract)</th><th class="n">Template clinical</th><th class="n">Template admin</th><th>Next weeks (clinical / admin / off)</th><th>Flags</th></tr></thead><tbody>
+    ${rowsP.map(p => { const r = byProv.get(p); const t = TB.versionOn(R, p, R.asOf); const mins = f => t ? t.slots.filter(f).reduce((n, c) => n + c.len, 0) / 60 : null;
+      const tc = r ? r.tplClinical : mins(c => TE.slotTypeOf(R.stMap, c.type).kind === 'clinical'), ta = r ? r.tplAdmin : mins(c => TE.slotTypeOf(R.stMap, c.type).kind !== 'clinical' && /admin/i.test(c.type));
+      return `<tr><td>${esc(p)}</td><td class="n"><input type="number" step="0.5" min="0" data-ck="${esc(p)}|clinical" value="${esc(val(p, 'clinical'))}" style="width:70px"></td><td class="n"><input type="number" step="0.5" min="0" data-ck="${esc(p)}|admin" value="${esc(val(p, 'admin'))}" style="width:70px"></td>
+      <td class="n">${tc == null ? '—' : tc.toFixed(1)}</td><td class="n">${ta == null ? '—' : ta.toFixed(1)}</td>
+      <td class="small">${r ? r.weeks.map(w => `<span class="chip ${w.adminShort || w.clinicalOver ? 'bad' : w.off ? 'warn' : 'mute'}" data-tip="${esc(`Week of ${TE.mdy(w.week)}: ${w.clinical.toFixed(1)} clinical, ${w.admin.toFixed(1)} admin${w.owedAdmin != null ? ` (${w.owedAdmin.toFixed(1)} owed)` : ''}, ${w.off.toFixed(1)} off`)}">${TE.mdy(w.week).replace(/\/\d+$/, '')}</span>`).join(' ') : '<span class="muted">Set contract hours</span>'}</td>
+      <td>${r && r.flags.length ? pillOf(r.flags.some(f => f.bad) ? 'bad' : 'warn', `${r.flags.length} flag${r.flags.length === 1 ? '' : 's'}`) : r ? pillOf('ok', 'OK') : ''}</td></tr>`; }).join('')}
+    </tbody></table></div><div class="small muted" style="margin-top:6px">Template hours are the template in force today; the weeks apply time off, call-outs, closures and admin-time exceptions. A week with days off owes admin in proportion to the days worked. Contract hours are saved on the Providers tab (Clinical hrs/wk, Admin hrs/wk).</div></div>`;
+  const flags = (K ? K.flags : []).map(f => `<li>${pillOf(f.bad ? 'bad' : 'warn', f.prov.split(',')[0])} <b>${esc(f.what)}</b><br><span class="small muted">${esc(f.why)}</span></li>`);
+  const exFlags = V ? V.rows.filter(r => r.e.to >= asOfSerial() && !['validated', 'ok', 'n/a'].includes(r.state)).map(r => `<li>${pillOf(TX.STATE_PILL[r.state][0], (r.e.closed ? 'Clinic' : r.e.provider.split(',')[0]))} <b>${esc(r.e.type)} ${esc(TX.datesText(r.e))}: ${esc(TX.STATE_PILL[r.state][1])}</b><br><span class="small muted">${esc(TX.STATE_PILL[r.state][2])}</span></li>`) : [];
+  const orph = V ? V.orphans.map(g => `<li>${pillOf('bad', g.prov.split(',')[0])} <b>PTO in NextGen ${TE.mdy(g.from)}${g.to !== g.from ? ' – ' + TE.mdy(g.to) : ''} isn’t entered here</b><br><span class="small muted">Add it under Time off & closures so it’s planned for and exported.</span></li>`) : [];
+  const fl = `<div class="card"><h2>Flags <span class="chip ${flags.length + exFlags.length + orph.length ? 'bad' : 'ok'}">${num(flags.length + exFlags.length + orph.length)}</span><span class="sp"></span><button class="btn sm" data-act="expTimeOff">Export time off</button></h2>
+    ${flags.length + exFlags.length + orph.length ? `<ul class="ins">${flags.concat(exFlags, orph).join('')}</ul>` : '<div class="small muted">Nothing to flag: templates match contracts, and every time off entered is submitted and in NextGen.</div>'}
+    <div class="small muted" style="margin-top:6px">Time off stays flagged until it’s submitted (Rippling, for now marked by hand) and NextGen shows the PTO. Export time off gives every exception with the template hours it takes, for payroll or a Rippling check.</div></div>`;
+  return fl + table;
+}
+async function ckSave(){
+  const edits = S.ck || {}; if (!Object.keys(edits).length) return;
+  const prov = S.data.prov.map(p => Object.assign({}, p));
+  for (const [k, v] of Object.entries(edits)){ const [name, f] = [k.slice(0, k.lastIndexOf('|')), k.slice(k.lastIndexOf('|') + 1)]; let p = prov.find(x => x.name === name); if (!p){ p = { name, label: '', cred: TE.credentialOf(name), include: '' }; prov.push(p); } p[f] = v === '' ? null : +v; }
+  busy(true, 'Writing Providers…');
+  await S.store.writeSheet(SHEETS.prov, [['NextGen provider', 'Template label', 'Credential', 'Include', 'Clinical hrs/wk', 'Admin hrs/wk']].concat(prov.map(p => [p.name, p.label, p.cred, p.include ?? '', p.clinical ?? '', p.admin ?? ''])), { keepFormat: true });
+  busy(false); S.ck = {}; toast('ok', 'Saved contract hours on the Providers tab.'); await reload();
+}
+
+// ---------- call-outs & waitlist ----------
+const CO_CLS = { 'To reschedule': 'warn', Rescheduled: 'ok', 'Cancelled (call-out)': 'mute', Unsuccessful: 'bad', Waitlisted: 'info' };
+function vCallouts(){
+  const X = S.CO; const show = S.coShow || 'open';
+  if (!X) return '<div class="card"><div class="msg info">Add a provider’s time off or call-out under Time off & closures; the visits it displaces show here.</div></div>';
+  const items = X.items.filter(i => show === 'all' ? true : show === 'open' ? (i.status === 'To reschedule' || i.status === 'Unsuccessful') : i.status === show);
+  const k = `<div class="kpis">${kpi('To reschedule', num(X.items.filter(i => i.status === 'To reschedule').length), 'displaced, no new visit yet', 'coOpen')}${kpi('Unsuccessful', num(X.failed), 'attempts that didn’t reach or rebook')}
+    ${kpi('Rescheduled', num(X.rescheduled), `${num(X.confirmed)} confirmed in NextGen${X.unconfirmed ? `, <b>${num(X.unconfirmed)} not yet</b>` : ''}`)}${kpi('Cancelled', num(X.cancelled), 'because of the call-out')}${kpi('Waitlisted', num(X.waitlisted), 'want sooner or another day')}</div>`;
+  const chips = ['open', 'To reschedule', 'Unsuccessful', 'Rescheduled', 'Cancelled (call-out)', 'Waitlisted', 'all'].map(s => `<button class="chip ${s === show ? 'info' : 'mute'}" data-act="coShow" data-v="${esc(s)}" aria-pressed="${s === show}">${esc(s === 'open' ? 'Needs action' : s === 'all' ? 'All' : s)}</button>`).join('');
+  const row = i => `<tr><td>${code(i.code)}${i.status === 'Rescheduled' ? ' ' + pillOf('info', 'Call-out', 'Rescheduled because of a provider call-out') : ''}</td>
+    <td>${ptoWhen(i.date, i.start)}<div class="small muted">${esc(i.prov.split(',')[0])} · ${esc(i.event)}</div></td>
+    <td class="small">${typePill(i.e)} ${esc(TX.datesText(i.e))}</td>
+    <td>${pillOf(i.ngStatus === 'Cancelled' ? 'mute' : i.ngStatus === 'Expected' ? 'warn' : 'mute', i.ngStatus === 'Expected' ? 'Still booked' : i.ngStatus, 'Status on the NextGen report')}</td>
+    <td><select data-co="${esc(i.key)}">${TO.CO_STATUS.map(s => optOf(s, i.status)).join('')}</select></td>
+    <td class="n">${num(i.attempts)} <button class="btn sm" data-act="coTry" data-k="${esc(i.key)}" data-tip="Log an attempt that didn’t reach the patient or rebook">+1</button></td>
+    <td class="small">${i.newDate != null ? `${ptoWhen(i.newDate, i.newTime)}${i.newProv ? ' · ' + esc(i.newProv.split(',')[0]) : ''} ${i.confirmed ? pillOf('ok', 'In NextGen') : pillOf('warn', 'Not on NextGen yet', 'Shows as confirmed once a NextGen report has the new visit')}` : i.rebook ? `<span class="muted">Looks rebooked:</span> ${ptoWhen(i.rebook.date, i.rebook.start)} <button class="btn sm" data-act="coUse" data-k="${esc(i.key)}">Use</button>` : ''}</td>
+    <td><button class="btn sm" data-act="coNote" data-k="${esc(i.key)}">${i.note ? 'Note ✓' : 'Note'}</button> <button class="btn sm" data-act="coWl" data-k="${esc(i.key)}">Waitlist</button></td></tr>`;
+  const list = `<div class="card"><h2>Visits displaced by time off and call-outs <span class="sp"></span><button class="btn sm" data-act="copyCo">Copy list</button></h2><div class="chips">${chips}</div>
+    <div class="tw" style="max-height:520px"><table><thead><tr><th>Patient</th><th>Visit</th><th>Because of</th><th>NextGen</th><th>Status</th><th class="n">Attempts</th><th>New visit</th><th></th></tr></thead><tbody>
+    ${items.map(row).join('') || '<tr><td colspan="8" class="muted">Nothing here.</td></tr>'}</tbody></table></div>
+    <div class="small muted" style="margin-top:6px">Every visit an exception covers (time off, call-outs, closures): still booked, or cancelled after the exception was entered. A visit the patient booked afterwards in the same service line shows as “Looks rebooked”; a reschedule shows as confirmed once the NextGen report has the new visit. Changes save on the Call-out Tracker tab (LASFIR and MRN only).</div></div>`;
+  return k + list + waitlistHTML();
+}
+function waitlistHTML(){
+  const f = S.wlf || (S.wlf = { code: '', mrn: '', prov: '', visit: '', current: '', days: [], tod: 'Any', earliest: '', latest: '', reason: 'Sooner', note: '' });
+  const R = ptoR(); const events = [...new Set(R.appts.filter(a => a.kind === 'pt').map(a => a.event))].sort();
+  const dayBtns = [1, 2, 3, 4, 5].map(d => `<button class="chip ${f.days.includes(d) ? 'info' : 'mute'}" data-act="wlDay" data-v="${d}" aria-pressed="${f.days.includes(d)}">${TO.DAY3[d]}</button>`).join('');
+  const form = `<div class="card"><h2>Waitlist: sooner or preferred times</h2><div class="filters" style="padding:0">
+    <label>LASFIR<input data-wlf="code" value="${esc(f.code)}" style="width:90px;text-transform:uppercase" maxlength="6"></label><label>MRN<input data-wlf="mrn" value="${esc(f.mrn)}" style="width:100px"></label>
+    <label>Provider<select data-wlf="prov">${optOf('', f.prov, 'Anyone')}${provList(R).filter(x => R.tByProv.has(x)).map(x => optOf(x, f.prov)).join('')}</select></label>
+    <label>Visit<select data-wlf="visit">${optOf('', f.visit, 'Pick a visit type')}${events.map(e => optOf(e, f.visit)).join('')}</select></label>
+    <label>Current visit<input type="date" data-wlf="current" value="${esc(f.current)}"></label></div>
+    <div class="filters" style="padding:8px 0 0"><label>Days<span class="chips" style="margin:0">${dayBtns}</span></label><label>Time of day<select data-wlf="tod">${['Any', 'AM', 'PM'].map(x => optOf(x, f.tod)).join('')}</select></label>
+    <label>Earliest<input type="date" data-wlf="earliest" value="${esc(f.earliest)}"></label><label>Latest<input type="date" data-wlf="latest" value="${esc(f.latest)}"></label>
+    <label>Reason<select data-wlf="reason">${['Sooner', 'Call-out', 'Preferred day/time'].map(x => optOf(x, f.reason)).join('')}</select></label>
+    <label style="flex:1;min-width:140px">Note<input data-wlf="note" value="${esc(f.note)}"></label></div>
+    <div class="row" style="margin-top:10px"><button class="btn primary" data-act="wlAdd">Add to waitlist</button></div></div>`;
+  const M = S.WLM || [];
+  const list = `<div class="card"><h2>Waiting <span class="chip mute">${num(M.length)}</span></h2><div class="tw"><table><thead><tr><th>Patient</th><th>Wants</th><th>Visit</th><th>Openings that fit</th><th>Status</th><th></th></tr></thead><tbody>
+    ${M.map(({ w, hits }) => `<tr><td>${code(w.code)}<div class="small muted">${esc(w.mrn)}</div></td><td class="small">${esc(w.reason)}${w.current != null ? ` · before ${TE.mdy(w.current)}` : ''}<br>${w.days.length ? esc(w.days.map(d => TO.DAY3[d]).join(', ')) : 'Any day'} · ${esc(w.tod)}${w.prov ? ' · ' + esc(w.prov.split(',')[0]) : ''}</td><td class="small">${esc(w.visit || w.sl)}</td>
+      <td class="small">${hits.length ? hits.map(s => `${ptoWhen(s.date, s.min)} · ${esc(s.prov.split(',')[0])}${s.same ? '' : ' ' + pillOf('mute', 'other provider')}`).join('<br>') : '<span class="muted">No opening yet</span>'}</td>
+      <td>${pillOf(w.status === 'Offered' ? 'info' : 'warn', w.status)}</td><td style="white-space:nowrap"><button class="btn sm" data-act="wlSet" data-id="${esc(w.id)}" data-v="Offered">Offered</button> <button class="btn sm" data-act="wlSet" data-id="${esc(w.id)}" data-v="Booked">Booked</button> <button class="btn sm" data-act="wlSet" data-id="${esc(w.id)}" data-v="Removed" aria-label="Remove">✕</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nobody is waiting.</td></tr>'}
+    </tbody></table></div><div class="small muted" style="margin-top:6px">Openings: open template slots that take the visit, on their days and time of day, between earliest and latest, before their current visit; their provider first. Saved on the Waitlist tab (LASFIR and MRN only).</div></div>`;
+  return form + list;
+}
+async function coSet(key, ch, msg){
+  const d = S.data; const map = TO.readTracker(d.coRows); const i = S.CO.items.find(x => x.key === key); if (!i) return;
+  if (S.SE && !d.coRows.length) throw new Error('This is a clinic file from Sohar, so a new tab can’t be added.');
+  const cur = map.get(key) || { key, exId: i.e.id, code: i.code, mrn: i.mrn, prov: i.prov, date: i.date, time: i.start, event: i.event, status: i.status, attempts: i.attempts, newDate: i.newDate, newTime: i.newTime, newProv: i.newProv, note: i.note };
+  map.set(key, Object.assign(cur, ch, { by: S.name || '', when: new Date().toISOString() }));
+  busy(true, 'Saving…'); await S.store.writeSheet(SHEETS.co, TO.trackerRows(map), { keepFormat: true, numFmt: { 5: 'm/d/yyyy', 11: 'm/d/yyyy' } }); busy(false);
+  if (msg) toast('ok', msg); await reload();
+}
+async function wlWrite(list, msg){
+  if (S.SE && !S.data.wlRows.length) throw new Error('This is a clinic file from Sohar, so a new tab can’t be added.');
+  busy(true, 'Saving the waitlist…'); await S.store.writeSheet(SHEETS.wl, TO.waitlistRows(list), { keepFormat: true, numFmt: { 6: 'm/d/yyyy', 9: 'm/d/yyyy', 10: 'm/d/yyyy', 13: 'm/d/yyyy' } }); busy(false);
+  toast('ok', msg); await reload();
+}
+async function wlAdd(){
+  const f = S.wlf, code = String(f.code || '').trim().toUpperCase();
+  if (!/^[A-Z]{2,6}$/.test(code)) throw new Error('Enter the patient’s LASFIR code (first 3 letters of the last name, then of the first).');
+  if (!f.visit) throw new Error('Pick the visit type.');
+  const P = s => s ? TE.parseDate(s) : null;
+  const c = TE.classify(ptoR().ref, f.visit);
+  const w = { id: 'w' + Date.now().toString(36), code, mrn: String(f.mrn || '').trim(), prov: f.prov, visit: f.visit, sl: String(c.sl || '').split(',')[0], current: P(f.current), days: f.days.slice().sort(), tod: f.tod, earliest: P(f.earliest), latest: P(f.latest), reason: f.reason, status: 'Waiting', added: TE.todaySerial(), by: S.name || '', note: f.note };
+  S.wlf = null; await wlWrite(S.WL.concat([w]), `Added ${code} to the waitlist.`);
+}
+function coWlFrom(key){
+  const i = S.CO.items.find(x => x.key === key); if (!i) return;
+  S.wlf = { code: i.code, mrn: i.mrn || '', prov: i.prov, visit: i.event, current: TE.iso(i.newDate ?? i.date), days: [], tod: 'Any', earliest: '', latest: '', reason: 'Call-out', note: '' };
+  render(); const el = document.querySelector('[data-wlf="code"]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+}
+function coNoteDialog(key){
+  const i = S.CO.items.find(x => x.key === key); if (!i) return;
+  openModal(`<h2>Note for ${esc(i.code)}</h2><div class="small muted">${ptoWhen(i.date, i.start)} · ${esc(i.prov)}</div><label class="fld">Note (no names)<textarea id="coNoteText">${esc(i.note)}</textarea></label>
+    <div class="row"><button class="btn primary" data-act="coNoteSave" data-k="${esc(key)}">Save</button><button class="btn" data-act="close">Cancel</button></div>`, '#coNoteText');
+}
+async function copyTable(title, cols, rows, okMsg){
+  const th = 'style="background:#1E6B59;color:#fff;text-align:left;padding:6px 8px;font-family:Aptos,Calibri,Arial,sans-serif;border:1px solid #ccc;font-size:12px"';
+  const td = 'style="padding:6px 8px;font-family:Aptos,Calibri,Arial,sans-serif;border:1px solid #ccc;font-size:12px;vertical-align:top"';
+  const html = `<p style="margin:0 0 6px;font-family:Aptos,Calibri,Arial,sans-serif"><b>${esc(title)}</b> (${rows.length})</p><table style="border-collapse:collapse"><tr>${cols.map(c => `<th ${th}>${esc(c[0])}</th>`).join('')}</tr>${rows.map(r => `<tr>${cols.map(c => `<td ${td}>${esc(c[1](r))}</td>`).join('')}</tr>`).join('')}</table>`;
+  const text = `${title}\n${cols.map(c => c[0]).join('\t')}\n${rows.map(r => cols.map(c => c[1](r)).join('\t')).join('\n')}\n`;
+  try { if (navigator.clipboard && window.ClipboardItem){ await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]); toast('ok', okMsg); return; } } catch {}
+  const box = document.createElement('div'); box.contentEditable = 'true'; box.style.cssText = 'position:fixed;left:-9999px;top:0'; box.innerHTML = html; document.body.appendChild(box);
+  const rg = document.createRange(); rg.selectNodeContents(box); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(rg);
+  let ok = false; try { ok = document.execCommand('copy'); } catch {}
+  sel.removeAllRanges(); box.remove(); toast(ok ? 'ok' : 'bad', ok ? okMsg : 'Couldn’t copy here.');
+}
+
+// ---------- export report (the IVK Access tool's three outputs: Excel, interactive HTML, print / PDF) ----------
+// Sections: access demand, 3NA, template mix (when the builder has a provider), time off & closures, call-outs, waitlist,
+// TMS same-day. Patients are LASFIR and MRN only: MHS OneDrive or SharePoint, never email outside MHS.
+function reportSections(){
+  const R = ptoR(), out = [];
+  const A = S.DM || (S.C ? TA.demand(R, S.C, S.dm || {}) : null);
+  if (A) out.push({ title: 'Access demand', cols: ['Week of', 'Template slots', 'Booked', 'Open', 'Closed', 'Projected need', 'Open − need', 'Scheduled through', 'Consults', 'Starts'], rows: A.rows.map(r => [TE.mdy(r.week), r.slots, r.booked, r.open, r.closed, r.need, r.gap, r.through == null ? '' : Math.round(r.through * 100) + '%', r.consults, r.starts]) });
+  out.push({ title: '3NA', cols: ['Provider', 'Slot type', 'Next available (days)', '3NA (days)', 'Open slots ahead'], rows: R.threeNa.map(x => [x.prov, x.type, x.next ?? '', x.third ?? '', x.open]) });
+  if (S.BD && !S.BD.error) out.push({ title: `Template mix: ${S.BD.prov}`, cols: ['Service line', 'Slots a week', 'Only this line', 'Hours', 'Kept a week', 'Share of kept', 'Need a week'], rows: S.BD.mix.map(m => [m.bucket, m.slotsAny, m.slotsOnly, m.hoursAny.toFixed(1), m.keptWk.toFixed(1), Math.round(m.keptShare * 100) + '%', m.needWk.toFixed(1)]) });
+  const V = S.EXV || exValidation();
+  if (V) out.push({ title: 'Time off & closures', cols: ['Provider', 'Type', 'Dates', 'Time', 'Coverage', 'Status', 'NextGen'], rows: V.rows.map(r => [r.e.closed ? 'Clinic closed' : r.e.provider, r.e.type, TX.datesText(r.e), TX.windowText(r.e), r.e.cov || '', r.e.status, (TX.STATE_PILL[r.state] || [0, r.state])[1]]) });
+  if (S.CO) out.push({ title: 'Call-outs', cols: ['LASFIR', 'MRN', 'Visit', 'Provider', 'Because of', 'Status', 'Attempts', 'New visit', 'In NextGen'], rows: S.CO.items.map(i => [i.code, i.mrn, ptoWhen(i.date, i.start), i.prov, `${i.e.type} ${TX.datesText(i.e)}`, i.status, i.attempts, i.newDate != null ? ptoWhen(i.newDate, i.newTime) : '', i.newDate != null ? (i.confirmed ? 'Yes' : 'Not yet') : '']) });
+  if (S.WLM && S.WLM.length) out.push({ title: 'Waitlist', cols: ['LASFIR', 'MRN', 'Visit', 'Wants', 'Openings that fit'], rows: S.WLM.map(({ w, hits }) => [w.code, w.mrn, w.visit, `${w.reason} ${w.days.map(d => TO.DAY3[d]).join('/')} ${w.tod}`, hits.map(s => ptoWhen(s.date, s.min)).join('; ')]) });
+  const T = TA.tmsSameDay(S.data.ap.rows, S.data.ref, { asOf: R.asOf });
+  if (T.days.length) out.push({ title: 'TMS same-day', cols: ['LASFIR', 'Day', 'Treatments', 'Payer', 'Clinic'], rows: T.days.map(x => [x.code, TE.mdy(x.date), x.n, x.payer, x.loc]) });
+  return out;
+}
+function download(name, blob){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+const stamp = () => TE.iso(TE.todaySerial());
+async function exportXlsx(){
+  if (!(await loadXLSX())) throw new Error('Couldn’t load the Excel writer.');
+  const wb = XLSX.utils.book_new();
+  for (const s of reportSections()) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([s.cols].concat(s.rows)), s.title.replace(/[\\/?*[\]:]/g, '').slice(0, 31));
+  download(`Access report ${stamp()}.xlsx`, new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  toast('ok', 'Saved the report. It has LASFIR codes and MRNs: keep it in MHS OneDrive or SharePoint.', 8000);
+}
+function reportHtml(print){
+  const secs = reportSections();
+  const css = `body{font:14px/1.45 "IBM Plex Sans",Segoe UI,system-ui,sans-serif;background:#F3F4F1;color:#1B211F;margin:0;padding:24px}h1{font-size:24px;margin:0 0 4px}.sub{color:#66706B;margin:0 0 18px}
+details{background:#fff;border-radius:14px;box-shadow:0 1px 2px rgba(16,24,20,.05),0 12px 32px -14px rgba(16,24,20,.14);margin:0 0 14px;padding:12px 16px}summary{font-weight:600;cursor:pointer;font-size:15px}
+table{border-collapse:collapse;width:100%;margin-top:8px;font-size:13px}th,td{padding:5px 8px;border-bottom:1px solid #E9EBE6;text-align:left;white-space:nowrap}th{color:#66706B;cursor:pointer;user-select:none}th:hover{color:#1E6B59}
+input.f{width:100%;box-sizing:border-box;border:1.5px solid #E9EBE6;border-radius:8px;padding:5px 8px;margin-top:8px}.n{text-align:right}@media print{body{background:#fff;padding:0}details{box-shadow:none;break-inside:avoid}input.f{display:none}}`;
+  const js = `document.querySelectorAll('table').forEach(t=>{const th=[...t.querySelectorAll('th')];th.forEach((h,i)=>h.onclick=()=>{const b=t.tBodies[0],r=[...b.rows],d=h.dataset.d==='a'?'d':'a';th.forEach(x=>delete x.dataset.d);h.dataset.d=d;r.sort((x,y)=>{const a=x.cells[i].textContent,c=y.cells[i].textContent,na=parseFloat(a),nc=parseFloat(c);const v=!isNaN(na)&&!isNaN(nc)?na-nc:a.localeCompare(c);return d==='a'?v:-v});r.forEach(x=>b.appendChild(x))});});
+document.querySelectorAll('input.f').forEach(i=>i.oninput=()=>{const q=i.value.toLowerCase();i.nextElementSibling.querySelectorAll('tbody tr').forEach(r=>r.style.display=r.textContent.toLowerCase().includes(q)?'':'none')});${print ? 'window.onload=()=>setTimeout(()=>window.print(),300);' : ''}`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Access report ${stamp()}</title><style>${css}</style></head><body><h1>Access report</h1><p class="sub">Clinic Template Tool ${esc(APP_VERSION)} · as of ${TE.mdy(ptoR().asOf)} · ${esc(S.name || '')}. LASFIR codes and MRNs only: MHS OneDrive or SharePoint.</p>
+  ${secs.map(s => `<details open><summary>${esc(s.title)} (${s.rows.length})</summary>${print ? '' : '<input class="f" placeholder="Filter this table">'}<table><thead><tr>${s.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${s.rows.map(r => `<tr>${r.map(v => `<td${typeof v === 'number' ? ' class="n"' : ''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></details>`).join('')}
+  <script>${js}<\/script></body></html>`;
+}
+function exportHtml(print){ download(`Access report ${stamp()}${print ? ' (print)' : ''}.html`, new Blob([reportHtml(print)], { type: 'text/html' })); toast('ok', print ? 'Saved. Open it in a browser; it opens the print box (pick Save as PDF, landscape).' : 'Saved. Open it in any browser: sort, filter and fold each table.', 8000); }
+async function exportTimeOff(){
+  if (!(await loadXLSX())) throw new Error('Couldn’t load the Excel writer.');
+  const R = ptoR(), V = S.EXV || exValidation();
+  const hrs = e => R.slots.filter(s => s.ex && s.ex.id === e.id).reduce((n, s) => n + s.len, 0) / 60;
+  const rows = (V ? V.rows : []).map(r => [r.e.closed ? 'Clinic closed' : r.e.provider, r.e.type, r.e.from, r.e.to, TX.windowText(r.e), Math.round(hrs(r.e) * 100) / 100, r.e.cov || '', r.e.status, r.e.submitted ?? '', (TX.STATE_PILL[r.state] || [0, r.state])[1], r.e.note || '']);
+  const ws = XLSX.utils.aoa_to_sheet([['Provider', 'Type', 'From', 'To', 'Time', 'Template hours', 'Coverage', 'Status', 'Submitted', 'NextGen', 'Note']].concat(rows));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Time off');
+  download(`Time off ${stamp()}.xlsx`, new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  toast('ok', 'Saved Time off (no patient data).');
 }
 
 function payerCard(){
@@ -1353,7 +1773,7 @@ function render(){
   if (!S.data) { $('#app').innerHTML = bootHTML(); return; }
   if (mustPick()) { $('#app').innerHTML = pickHTML(); const f = $('#whoNew'); if (f && !S.users.length) f.focus(); return; }
   const view = currentView(); const se = SE_VIEWS.includes(view);
-  const body = { overview: vOverview, templates: vTemplates, access: vAccess, cadence: vCadence, funnel: vFunnel, recall: vRecall, visits: vVisits, impact: vImpact, pto: vPto, trends: vTrends, eligibility: vEligibility, benefits: vBenefits, payers: vPayers, setup: vSetup }[view]();
+  const body = { overview: vOverview, templates: vTemplates, access: vAccess, cadence: vCadence, funnel: vFunnel, recall: vRecall, visits: vVisits, impact: vImpact, pto: vPto, exceptions: vExceptions, callouts: vCallouts, builder: vBuilder, contract: vContract, demand: vDemand, tmsday: vTmsDay, trends: vTrends, eligibility: vEligibility, benefits: vBenefits, payers: vPayers, setup: vSetup }[view]();
   const tplInfo = S.R && !se ? `${S.R.tByProv.size} templates · ${num(S.data.ap.rows.length)} visits` : '';
   $('#app').innerHTML = `<div class="app"><nav class="rail" aria-label="Clinic Template Tool">
       <div class="brand"><span class="dot" title="Clinic Template Tool ${esc(APP_VERSION)}">CT</span><span class="bn"><span class="bname">Clinic Template Tool</span>${S.mode === 'dialog' ? '<span class="du-home"></span>' : ''}<small>${tplInfo}</small></span></div>
@@ -1417,6 +1837,33 @@ document.addEventListener('click', async e => {
     else if (act === 'copyOutreach') await copyOutreach();
     else if (act === 'writePatients') await writePatientTabs();
     else if (act === 'copyPto') await copyPto();
+    else if (act === 'ptoSaveEx'){ const X = S.PT; if (X && !X.error){ const t = TX.typeOf(S.pto.exType || (X.q.start != null ? 'Half day PTO' : 'PTO')); const e = { id: TX.newId(), provider: X.q.prov, closed: false, type: t.type, kind: t.kind, from: X.q.from, to: X.q.to, start: X.q.start, end: X.q.end, cov: '', useTpl: false, status: 'Pending', submitted: null, source: 'Manual', note: 'From PTO impact', by: S.name || '', updated: new Date().toISOString() }; S.pto.exId = e.id; await exWrite(S.data.exAll.concat([e]), `Saved ${t.type.toLowerCase()} for ${X.q.prov.split(',')[0]}. It stays Pending until it’s submitted.`); } }
+    else if (act === 'ptoAdminEx'){ const X = S.PT; if (X && X.adminBlocks.length && await ask(`Add ${X.adminBlocks.length} admin-time block${X.adminBlocks.length === 1 ? '' : 's'} for ${esc(X.q.prov)}? Those slots become admin on the template (the grid itself doesn’t change).`, 'Add admin time')){ const now = new Date().toISOString(); const add = X.adminBlocks.map(b => ({ id: TX.newId() + b.date + b.start, provider: X.q.prov, closed: false, type: 'Admin time', kind: 'admin', from: b.date, to: b.date, start: b.start, end: b.end, cov: '', useTpl: false, status: 'Approved', submitted: TE.todaySerial(), source: 'Manual', note: `Admin moved for time off ${TE.mdy(X.q.from)}`, by: S.name || '', updated: now })); await exWrite(S.data.exAll.concat(add), `Added ${add.length} admin-time block${add.length === 1 ? '' : 's'}.`); } }
+    else if (act === 'expXlsx') await exportXlsx();
+    else if (act === 'expHtml') exportHtml(false);
+    else if (act === 'expPrint') exportHtml(true);
+    else if (act === 'expTimeOff') await exportTimeOff();
+    else if (act === 'bdProposal') await bdProposal();
+    else if (act === 'ckSave') await ckSave();
+    else if (act === 'coShow'){ S.coShow = a.dataset.v; render(); }
+    else if (act === 'coOpen'){ S.coShow = 'To reschedule'; render(); }
+    else if (act === 'coTry'){ const i = S.CO.items.find(x => x.key === a.dataset.k); if (i) await coSet(i.key, { attempts: (i.attempts || 0) + 1, last: TE.todaySerial() + (new Date().getHours() * 60 + new Date().getMinutes()) / 1440, status: i.status === 'To reschedule' ? 'Unsuccessful' : i.status }, `Logged attempt ${(i.attempts || 0) + 1} for ${i.code}.`); }
+    else if (act === 'coUse'){ const i = S.CO.items.find(x => x.key === a.dataset.k); if (i && i.rebook) await coSet(i.key, { status: 'Rescheduled', newDate: i.rebook.date, newTime: i.rebook.start, newProv: i.rebook.prov }, `${i.code} marked rescheduled to ${TE.mdy(i.rebook.date)}.`); }
+    else if (act === 'coNote') coNoteDialog(a.dataset.k);
+    else if (act === 'coNoteSave'){ const note = $('#coNoteText').value.trim(); closeModal(); await coSet(a.dataset.k, { note }, 'Note saved.'); }
+    else if (act === 'coWl') coWlFrom(a.dataset.k);
+    else if (act === 'copyCo'){ const X = S.CO; const list = X.items.filter(i => i.status === 'To reschedule' || i.status === 'Unsuccessful'); await copyTable('Call-outs: visits to reschedule', [['Pat Name', i => i.code], ['MRN', i => i.mrn], ['Visit', i => ptoWhen(i.date, i.start)], ['Provider', i => i.prov], ['Visit type', i => i.event], ['Because of', i => `${i.e.type} ${TX.datesText(i.e)}`], ['Status', i => i.status], ['Attempts', i => i.attempts]], list, `Copied ${list.length} visits.`); }
+    else if (act === 'copyTms'){ const T = S.TMS; await copyTable('TMS: two or more treatments on one day', [['Pat Name', x => x.code], ['Day', x => TE.mdy(x.date)], ['Treatments', x => x.n], ['Times', x => x.times.map(m => TE.hhmm(m)).join(', ')], ['Payer', x => x.payer], ['Clinic', x => x.loc]], T.days, `Copied ${T.days.length} patient days.`); }
+    else if (act === 'wlDay'){ const d = +a.dataset.v, f = S.wlf; f.days = f.days.includes(d) ? f.days.filter(x => x !== d) : f.days.concat([d]); render(); }
+    else if (act === 'wlAdd') await wlAdd();
+    else if (act === 'wlSet'){ const list = S.WL.map(w => w.id === a.dataset.id ? Object.assign({}, w, { status: a.dataset.v }) : w); await wlWrite(list, a.dataset.v === 'Removed' ? 'Removed from the waitlist.' : `Marked ${a.dataset.v.toLowerCase()}.`); }
+    else if (act === 'exSave') await exSave();
+    else if (act === 'exClear'){ S.exf = EX_BLANK(); render(); }
+    else if (act === 'exEdit'){ const e = S.data.exAll.find(x => x.id === a.dataset.id); if (e){ S.exf = exFormFrom(e); render(); window.scrollTo(0, 0); } }
+    else if (act === 'exRemove'){ const e = S.data.exAll.find(x => x.id === a.dataset.id); if (e && await ask(`Remove ${esc(e.type.toLowerCase())} for ${esc(e.closed ? 'the clinic' : e.provider)}, ${esc(TX.datesText(e))}? The slots open again everywhere. The row stays on the tab, marked Removed.`, 'Remove')) await exSet(e.id, { status: 'Removed' }, 'Removed.'); }
+    else if (act === 'exSubmitted'){ const e = S.data.exAll.find(x => x.id === a.dataset.id); if (e) await exSet(e.id, { status: 'Submitted', submitted: TE.todaySerial() }, 'Marked submitted. It shows as validated once NextGen has the PTO.'); }
+    else if (act === 'exImpact'){ const e = a.dataset.id ? S.data.exAll.find(x => x.id === a.dataset.id) : (() => { const f = S.exf; return { id: '', closed: f.type === 'Clinic closed', provider: f.provider, from: TE.parseDate(f.from), to: TE.parseDate(f.to || f.from), start: f.start ? TE.parseTime(f.start) : null, end: f.end ? TE.parseTime(f.end) : null }; })(); if (e) exToImpact(e); }
+    else if (act === 'exAdopt'){ const g = S.EXV && S.EXV.orphans[+a.dataset.i]; if (g){ S.exf = Object.assign(EX_BLANK(), { provider: g.prov, from: TE.iso(g.from), to: TE.iso(g.to), start: g.start != null ? hm24(g.start) : '', end: g.end != null ? hm24(g.end) : '', status: 'Submitted', note: 'From NextGen PTO' }); render(); window.scrollTo(0, 0); } }
     else if (act === 'writePto') await writePto();
     else if (act === 'sePill'){ S.sePill = S.sePill === a.dataset.v ? '' : a.dataset.v; renderKeepFocus(); }
     else if (act === 'seBen'){ S.seBen = S.seBen === a.dataset.v ? '' : a.dataset.v; renderKeepFocus(); }
@@ -1449,7 +1896,14 @@ document.addEventListener('input', e => { const t = e.target; if (t.dataset && t
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.dataset.f){ S.f[t.dataset.f] = t.value; run(); render(); return; }
-  if (t.dataset.pto){ const k = t.dataset.pto; S.pto[k] = t.type === 'checkbox' ? t.checked : t.value; if (k === 'from' && (!S.pto.to || S.pto.to < t.value)) S.pto.to = t.value; ptoRun(); render(); return; }
+  if (t.dataset.dm){ S.dm[t.dataset.dm] = t.value; render(); return; }
+  if (t.dataset.bd){ S.bd[t.dataset.bd] = t.value; render(); return; }
+  if (t.dataset.ck){ S.ck[t.dataset.ck] = t.value; render(); return; }
+  if (t.dataset.wlf){ S.wlf[t.dataset.wlf] = t.value; return; }
+  if (t.dataset.co){ const i = S.CO.items.find(x => x.key === t.dataset.co); const ch = { status: t.value }; if (t.value === 'Rescheduled' && i && i.newDate == null && i.rebook) Object.assign(ch, { newDate: i.rebook.date, newTime: i.rebook.start, newProv: i.rebook.prov }); await coSet(t.dataset.co, ch, `${i ? i.code : 'Visit'}: ${t.value}.`); if (t.value === 'Waitlisted') coWlFrom(t.dataset.co); return; }
+  if (t.dataset.exf){ const k = t.dataset.exf; S.exf[k] = t.type === 'checkbox' ? t.checked : t.value; if (k === 'from' && (!S.exf.to || S.exf.to < t.value)) S.exf.to = t.value; if (k === 'type' && t.value === 'Clinic closed'){ S.exf.provider = ''; S.exf.cov = ''; } render(); return; }
+  if (t.dataset.act === 'exPast'){ S.exPast = t.checked; render(); return; }
+  if (t.dataset.pto){ const k = t.dataset.pto; S.pto[k] = t.type === 'checkbox' ? t.checked : t.value; if (k !== 'exType') S.pto.exId = ''; if (k === 'from' && (!S.pto.to || S.pto.to < t.value)) S.pto.to = t.value; ptoRun(); render(); return; }
   if (t.dataset.o){ S.opts[t.dataset.o] = t.type === 'number' ? +t.value : t.value; await S.store.setDoc('ctOpts', S.opts); run(); render(); return; }
   const act = t.dataset.act;
   try {

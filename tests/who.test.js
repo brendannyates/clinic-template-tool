@@ -10,7 +10,7 @@ function loadApp({ storage, docs } = {}){
   const later = (f, ms) => { const h = setTimeout(f, ms); if (h.unref) h.unref(); return h; };
   const sandbox = { console, setTimeout: later, clearTimeout, Office: undefined, window: { scrollTo(){} }, location: { href: 'https://x/taskpane.html', search: '' }, localStorage: storage || memStorage(),
     document: { querySelector: s => els[s] || (els[s] = el()), querySelectorAll: () => [], addEventListener(k, f){ (on[k] = on[k] || []).push(f); }, createElement: el, head: el() } };
-  sandbox.TE = require('../engine.js'); sandbox.TC = require('../cadence.js'); sandbox.TP = require('../pto.js'); sandbox.PayerRules = require('../payer-rules.js'); sandbox.SoharCore = require('../core.js'); sandbox.SoharRules = require('../rules.js'); sandbox.self = sandbox;
+  sandbox.TE = require('../engine.js'); sandbox.TC = require('../cadence.js'); sandbox.TP = require('../pto.js'); sandbox.TX = require('../exceptions.js'); sandbox.TA = require('../access.js'); sandbox.TB = require('../builder.js'); sandbox.TO = require('../callouts.js'); sandbox.PayerRules = require('../payer-rules.js'); sandbox.SoharCore = require('../core.js'); sandbox.SoharRules = require('../rules.js'); sandbox.self = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;this.__api = { S, OfficeStore, RemoteStore, RELAY_OPS, reload, render, seBy, userList, withUser, pickOrder, cleanName, wbKeyOf, whoRec, whoToday, whoPick, dayIso, BOOT };', sandbox);
   const api = sandbox.__api, d = docs || {};
