@@ -158,8 +158,8 @@ test('toolbar: refresh, full screen, light / dark; the theme is kept and passed 
   // the loading and name screens have no home spot
   o.api.S.picking = true; o.api.render(); assert.ok(!html(o).includes('du-home'));
   const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
-  // 1.2.1 (Brendan, 11/10): its own window first, the in-Excel frame only when the browser blocks the window
-  assert.ok(src.includes("const FULL_WINDOW = { height: 95, width: 95, displayInIframe: false };") && src.includes("const FULL_FRAME = { height: 95, width: 95, displayInIframe: true };"), 'own window, frame fallback');
+  // 1.4.0 (Brendan, 11/30): full screen opens inside the Excel window, never a separate one
+  assert.ok(src.includes("const FULL_FRAME = { height: 95, width: 95, displayInIframe: true };") && !src.includes('displayInIframe: false'), 'in-Excel frame only');
   assert.ok(src.includes("'?mode=dialog&theme=' + S.theme"), 'full screen opens in the pane’s theme');
 });
 

@@ -346,22 +346,13 @@ function openFull(){
   const base = location.href.replace(/[?#].*$/, '') + '?mode=dialog&theme=' + S.theme;   // opens in the pane's light / dark
   // the Dev Updates already dismissed here go along, so full screen doesn't show them again
   const url = window.DevUpdates ? DevUpdates.dialogUrl(base) : base;
-  // 1.2.1 (Brendan, 11/10): full screen opens in its own window. If the browser blocks the window (Excel on the web
-  // pop-up settings, 12009 / 12011), it opens inside Excel as before, and says so once.
-  const opened = (res, inFrame) => {
-    if (res.status !== Office.AsyncResultStatus.Succeeded){
-      const code = res.error && res.error.code;
-      if (!inFrame && (code === 12009 || code === 12011)){ Office.context.ui.displayDialogAsync(url, FULL_FRAME, r => opened(r, true)); return; }
-      toast('bad', 'Couldn’t open full screen: ' + esc(res.error && res.error.message)); return;
-    }
-    if (inFrame && !S.frameWarned){ S.frameWarned = true; toast('info', 'Full screen opened inside Excel because the browser blocked a new window. Allow pop-ups for Excel to get its own window.', 9000); }
+  // 1.4.0 (Brendan, 11/30): full screen opens inside the Excel window (an in-page Office dialog), never a separate window,
+  // the way the IVK Tracker and Call Pool PTO do it. Every read and write still goes through this pane.
+  Office.context.ui.displayDialogAsync(url, FULL_FRAME, res => {
+    if (res.status !== Office.AsyncResultStatus.Succeeded){ toast('bad', 'Couldn’t open full screen: ' + esc(res.error && res.error.message)); return; }
     wireFull(res.value);
-  };
-  Office.context.ui.displayDialogAsync(url, FULL_WINDOW, r => opened(r, false));
+  });
 }
-// Full screen's own window (1.2.1), and the in-Excel frame it falls back to.
-// Excel on the web first shows its own "allow" prompt; that click is what lets the browser open the window.
-const FULL_WINDOW = { height: 95, width: 95, displayInIframe: false };
 const FULL_FRAME = { height: 95, width: 95, displayInIframe: true };
 function wireFull(dlg){
   {   // the full-screen relay, as before 1.2.1
@@ -386,7 +377,7 @@ function wireFull(dlg){
     DLG.addEventHandler(Office.EventType.DialogEventReceived, () => closedFull());
   }
 }
-// Closing full screen asks first (1.2.1): the Exit button through the tool's own box, the window's X through the
+// Closing full screen asks first (1.2.1): the Exit button through the tool's own box, the dialog's X through the
 // browser's "Leave site?" box. Every change is already on Clinic Work, so the question is only "did you mean to".
 async function askCloseFull(){
   const msg = S.saving ? 'A change is still saving. Close full screen anyway? It finishes saving in the side pane.' : 'Close full screen? Everything you changed is already saved.';
@@ -1363,11 +1354,37 @@ function render(){
   if (mustPick()) { $('#app').innerHTML = pickHTML(); const f = $('#whoNew'); if (f && !S.users.length) f.focus(); return; }
   const view = currentView(); const se = SE_VIEWS.includes(view);
   const body = { overview: vOverview, templates: vTemplates, access: vAccess, cadence: vCadence, funnel: vFunnel, recall: vRecall, visits: vVisits, impact: vImpact, pto: vPto, trends: vTrends, eligibility: vEligibility, benefits: vBenefits, payers: vPayers, setup: vSetup }[view]();
-  $('#app').innerHTML = `<header class="top"><div class="bar"><div class="brand"><span class="dot" title="Clinic Template Tool ${esc(APP_VERSION)}">CT</span><span class="bname">Clinic Template Tool</span>${S.mode === 'dialog' ? '<span class="du-home"></span>' : ''}<small>${S.R && !se ? `${S.R.tByProv.size} templates · ${num(S.data.ap.rows.length)} visits` : ''}</small></div>
-    ${S.name ? `<button class="whoami" data-act="switchUser" title="Switch user"><b>${esc(S.name)}</b><small>Switch user</small></button>` : ''}
-    ${toolsHTML()}</div>
+  const tplInfo = S.R && !se ? `${S.R.tByProv.size} templates · ${num(S.data.ap.rows.length)} visits` : '';
+  $('#app').innerHTML = `<div class="app"><nav class="rail" aria-label="Clinic Template Tool">
+      <div class="brand"><span class="dot" title="Clinic Template Tool ${esc(APP_VERSION)}">CT</span><span class="bn"><span class="bname">Clinic Template Tool</span>${S.mode === 'dialog' ? '<span class="du-home"></span>' : ''}<small>${tplInfo}</small></span></div>
+      ${railHTML(view)}
+      <div class="spacer"></div>
+    </nav>
+    <div class="page"><div class="top"><h1>${esc(VIEW_LABEL[view] || '')}</h1><div class="right">${S.name ? `<button class="whoami" data-act="switchUser" title="Switch user"><b>${esc(S.name)}</b><small>Switch user</small></button>` : ''}${toolsHTML()}</div></div>
     ${navHTML(view)}
-    ${se ? seHeadHTML() : S.R && view !== 'setup' && view !== 'pto' ? filtersHTML() : ''}</header><main>${body}</main>`;
+    ${se ? seHeadHTML() : S.R && !NO_FILTERS.includes(view) ? filtersHTML() : ''}<main>${body}</main></div></div>`;
+}
+// views with their own inputs: the page filters (dates, location, provider, service line) don't apply
+const NO_FILTERS = ['setup', 'pto', 'exceptions', 'builder', 'callouts', 'contract'];
+// the rail: every view under its group (wide), or one button per group (the narrow pane, with the group's views as pills below)
+function railHTML(view){
+  const groups = navGroups(); const cur = groups.find(g => g.views.includes(view));
+  const badge = k => { const n = railCount(k); return n ? `<span class="count${n.bad ? ' bad' : ''}">${num(n.n)}</span>` : ''; };
+  return groups.map(g => {
+    const on = g.views.filter(v => !viewOff(v)); const go = g === cur ? view : on.includes(S.sub[g.k]) ? S.sub[g.k] : on[0] || g.views[0];
+    const btn = `<button class="item grp-btn" data-view="${go}"${g === cur ? ' aria-current="page"' : ''}${g.views.every(v => viewOff(v)) ? ' disabled' : ''}>${esc(g.views.length === 1 ? VIEW_LABEL[g.views[0]] : g.l)}</button>`;
+    const items = g.views.map(k => `<button class="item view" data-view="${k}"${k === view ? ' aria-current="page"' : ''}${viewOff(k) ? ' disabled' : ''}>${esc(VIEW_LABEL[k])}${badge(k)}</button>`).join('');
+    return btn + (g.views.length > 1 ? `<div class="rgrp">${esc(g.l)}</div>` : '') + items;
+  }).join('');
+}
+// a count beside a view in the rail: what needs doing there
+function railCount(k){
+  try {
+    if (k === 'callouts' && S.CO) { const n = S.CO.open; return n ? { n, bad: S.CO.failed > 0 } : null; }
+    if (k === 'contract' && S.CK) { const n = S.CK.flags.length; return n ? { n, bad: S.CK.flags.some(f => f.bad) } : null; }
+    if (k === 'exceptions' && S.EXV) { const n = S.EXV.pending; return n ? { n } : null; }
+  } catch {}
+  return null;
 }
 
 // ---------- actions ----------

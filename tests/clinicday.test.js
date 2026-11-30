@@ -226,15 +226,15 @@ test('pricing.js: null without fee tables; an intervention is never priced; MD v
   assert.ok(md.amount > 0 && np.amount > 0, JSON.stringify([md, np]));
 });
 
-test('full screen (1.2.1): its own window, the in-Excel frame when the browser blocks it, and closing asks first', async () => {
+test('full screen (1.4.0): inside the Excel window only, and closing asks first', async () => {
   const calls = [], unload = {};
   const dlg = { addEventHandler(){}, messageChild(){}, close(){} };
   const Office = { onReady(){}, AsyncResultStatus: { Succeeded: 'succeeded', Failed: 'failed' }, EventType: { DialogMessageReceived: 'm', DialogEventReceived: 'e' },
-    context: { ui: { displayDialogAsync(url, opts, cb){ calls.push(JSON.parse(JSON.stringify(opts))); cb(calls.length === 1 ? { status: 'failed', error: { code: 12011, message: 'blocked' } } : { status: 'succeeded', value: dlg }); } } } };
+    context: { ui: { displayDialogAsync(url, opts, cb){ calls.push(JSON.parse(JSON.stringify(opts))); cb({ status: 'succeeded', value: dlg }); } } } };
   const win = { scrollTo(){}, addEventListener: (k, f) => { unload[k] = f; } };
   const { api, els, fire } = await appWith(bookOf(R.clinicPack('San Rafael', src())), { Office, window: win });
   api.S.mode = 'pane'; api.openFull();
-  assert.deepEqual(calls.map(o => o.displayInIframe), [false, true], 'own window first, then inside Excel');
+  assert.deepEqual(calls.map(o => o.displayInIframe), [true], 'inside Excel, never a separate window');
   assert.equal(api.S.full, true);
   // in full screen: Exit asks, and only Yes closes
   api.S.mode = 'dialog'; let closed = 0; api.S.store.close = () => { closed++; };
