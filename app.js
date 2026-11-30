@@ -644,7 +644,7 @@ function insights(R){
   if (imp) out.push(`<b>${esc(imp.key)}</b> has the most visits outside clinical template time: ${num(imp.inBlocked)} in admin/lunch/meeting, ${num(imp.offTemplate)} outside template hours or days,${num(imp.dbl)} double-booked (${num(imp.overMin / 60)} h).`);
   const slow = R.threeNa.filter(x => x.prov !== 'All providers' && x.third != null && x.third > target()).sort((a, b) => b.third - a.third).slice(0, 3);
   if (slow.length) out.push(`3NA over the ${target()}-day target: ${slow.map(x => `${esc(x.type)} with ${esc(x.prov.split(',')[0])} (${days(x.third)})`).join('; ')}.`);
-  if (!R.hasLate) out.push(`Late cancels can’t be measured yet: the report has no cancel date. Add <b>Cancel Date/Time</b> (and <b>Created Date</b> for lead time and 3NA history) to the NextGen report.`);
+  if (!R.hasLate) out.push(`Late cancels can’t be measured yet: the report has no cancel time. Add <b>Last Modified</b> date and time (a cancelled visit’s last change is the cancel; and <b>Created Date</b> for lead time and 3NA history) to the NextGen report.`);
   return out;
 }
 function provTable(R){
@@ -663,7 +663,7 @@ function vOverview(){
     ${k('Template fit', pct(t.fit), 'kept visits that matched the slot type')}
     ${k('No-show rate', pct(t.nsRate, 1), `${num(t.aNS)} of ${num(t.aKept + t.aNS)} visits`)}
     ${k('Cancel rate', pct(t.cxRate, 1), 'all cancels, incl. reschedules')}
-    ${k('Late cancel rate', R.hasLate ? pct(t.lcRate, 1) : '—', R.hasLate ? `within ${S.opts.lateHours} h of the visit` : 'needs cancel date on the report')}
+    ${k('Late cancel rate', R.hasLate ? pct(t.lcRate, 1) : '—', R.hasLate ? `within ${S.opts.lateHours} h of the visit` : 'needs Last Modified on the report')}
     ${k('Booked ahead', pct(t.futFill), 'of template slots after the as-of date')}
     ${k('Longest 3NA', any ? days(any.third) : '—', any ? esc(any.type) + ', all providers' : 'no open slots found')}
     ${k('Visits outside template', num(t.inBlocked + t.offTemplate), `${num(t.dbl)} double-booked`)}
@@ -1286,8 +1286,8 @@ function vSetup(){
   return seSetupCard() + `<div class="card"><h2>Appointment list</h2>
     ${!ap ? `<div class="msg warn">No Appointment List tab yet. Import the NextGen appointment report below.</div>` : ap.error ? `<div class="msg bad">${esc(ap.error)} (tab “${esc(ap.sheet)}”)</div>` :
     `<div class="small">Tab <b>${esc(ap.sheet)}</b>: ${num(ap.rows.length)} visits, ${TE.mdy(ap.min)} – ${TE.mdy(ap.max)}${ap.runAt != null ? `, report run ${TE.mdy(ap.runAt)} ${TE.hhmm(Math.round((ap.runAt % 1) * 1440))}` : ''}.</div>
-     <div class="row" style="margin:6px 0">${flag(true, 'Date, time, provider, event, status')}${flag(has.dur, 'Duration / end time')}${flag(has.loc, 'Location')}${flag(has.cancel, 'Cancel date/time')}${flag(has.booked, 'Created date')}${flag(has.pt || has.mrn, 'Patient (Pat Name, Md Rc)')}${flag(has.payer, 'Payer Name')}</div>
-     ${has.cancel && has.booked ? '' : `<div class="msg info">Add <b>${[!has.cancel && 'Cancel Date and Cancel Time', !has.booked && 'Created Date (when the visit was booked)'].filter(Boolean).join('</b> and <b>')}</b> to the NextGen report. ${!has.cancel ? 'Cancel date/time is what separates late cancels from early ones. ' : ''}${!has.booked ? 'Created date gives lead time and lets the tool rebuild 3NA for past weeks.' : ''}</div>`}`}
+     <div class="row" style="margin:6px 0">${flag(true, 'Date, time, provider, event, status')}${flag(has.dur, 'Duration / end time')}${flag(has.loc, 'Location')}${flag(has.cancel, has.modified ? 'Cancel time (Last Modified)' : 'Cancel date/time')}${flag(has.booked, 'Created date')}${flag(has.pt || has.mrn, 'Patient (Pat Name, Md Rc)')}${flag(has.payer, 'Payer Name')}</div>
+     ${has.cancel && has.booked ? '' : `<div class="msg info">Add <b>${[!has.cancel && 'Last Modified date and time', !has.booked && 'Created Date (when the visit was booked)'].filter(Boolean).join('</b> and <b>')}</b> to the NextGen report. ${!has.cancel ? 'A cancelled visit’s last modified time is when it was cancelled, which separates late cancels from early ones. ' : ''}${!has.booked ? 'Created date gives lead time and lets the tool rebuild 3NA for past weeks.' : ''}</div>`}`}
     <div class="row"><label class="btn primary">Import NextGen report…<input type="file" accept=".xls,.xlsx,.csv" data-act="importAppts" hidden></label><span class="small muted">Replaces the Appointment List tab. Use the full date range you want to study plus the weeks ahead.</span></div></div>
   <div class="card"><h2>Provider templates<span class="sp"></span><button class="btn sm primary" data-act="newTemplate">New template tab</button></h2>
     <div class="small muted">Every visible tab is scanned for a weekly grid: a Monday–Friday header row, times down the left, slot types in the cells, and Provider:/Location:/Effective From: labels above. The New template tab button makes one in the standard layout; you can also paste a copy of an existing template.</div>

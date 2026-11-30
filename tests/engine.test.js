@@ -165,6 +165,23 @@ test('appointment list header, run date and status words', () => {
   assert.equal(r.rows[0].booked, D(2026, 2, 20));
 });
 
+test('a cancelled visit’s Last Modified date and time is its cancel time', () => {
+  const v = [['', 'MRN', 'Appt Date', 'Time', 'Provider', 'Event', 'Status', 'Cancel Date', 'Last Mod Date', 'Last Mod Time'],
+    ['', '900001', '3/3/2026', '9:00 A', P, 'TMS Consult In Person', 'Cancelled', '3/1/2026 10:00 AM', '3/2/2026', '4:15 PM'],   // Last Modified wins
+    ['', '900002', '3/3/2026', '10:00 A', P, 'TMS Consult In Person', 'Cancelled', '3/1/2026 10:00 AM', '', ''],                // falls back to Cancel Date
+    ['', '900003', '3/3/2026', '11:00 A', P, 'TMS Consult In Person', 'Kept', '', '3/3/2026', '11:40 AM']];                      // not cancelled: no cancel time
+  const r = TE.parseAppts(v);
+  assert.ok(r.has.cancel && r.has.modified);
+  assert.ok(Math.abs(r.rows[0].cancelAt - (MON + t(16, 15))) < 1e-9);
+  assert.ok(Math.abs(r.rows[1].cancelAt - (MON - 1 + t(10))) < 1e-9);
+  assert.equal(r.rows[2].cancelAt, null);
+  // with only Last Modified (one date-time column), late cancels can be measured
+  const only = TE.parseAppts([['Appt Date', 'Time', 'Provider', 'Event', 'Status', 'Last Modified'], ['3/3/2026', '9:00 A', P, 'TMS Consult In Person', 'Cancelled', '3/3/2026 8:00 AM']]);
+  assert.ok(only.has.cancel); assert.ok(Math.abs(only.rows[0].cancelAt - (MON + 1 + t(8))) < 1e-9);
+  const R = TE.analyze({ templates: [], appts: only.rows, ref: REF, slotTypes: [], providers: [], opts: { asOf: MON + 7 } });
+  assert.equal(R.hasLate, true); assert.equal(R.total.aLC, 1);
+});
+
 test('provider and location filters apply to visit rates, not just slots', () => {
   const Q = 'Okafor PMHNP, Jordan';
   const appts = [

@@ -273,6 +273,9 @@
     bookedTime: /^(create(d)?\s*time|scheduled\s*time|booked\s*time|entry\s*time)$/i,
     cancel: /^(cancel(l)?(ed)?\s*(date|on|dt|date\/time|timestamp)?|date\s*cancel(l)?(ed)?|cxl\s*(date|dt))$/i,
     cancelTime: /^(cancel(l)?(ed)?\s*time|cxl\s*time)$/i,
+    // Last Modified is the cancel time stamp for cancelled visits: cancelling is the last change staff make (Brendan, 11/30)
+    modified: /^((last|date)\s*)?(mod(ified|ify)?|chg|change(d)?|updated?)\.?\s*(date|dt|on|date\/time|timestamp)?$|^(date\s*)?last\s*(mod(ified)?|changed?|updated?)$/i,
+    modifiedTime: /^((last)\s*)?(mod(ified|ify)?|chg|change(d)?|updated?)\.?\s*(time|tm)$/i,
     reason: /^(cancel(l)?(ation)?\s*reason|reason|cxl\s*reason|cancel\s*code)$/i,
     // Sohar v0.30 clinic workbooks carry LASFIR, never names
     pt: /^((pat\.?|patient|pt\.?|person)\s*name|patient|lasfir)$/i,
@@ -308,13 +311,19 @@
       if (dur == null && start != null && endT != null && endT > start) dur = endT - start;
       let booked = c.booked != null ? parseDateTime(v[c.booked]) : null;
       if (booked != null && c.bookedTime != null){ const t = parseTime(v[c.bookedTime]); if (t != null) booked = Math.floor(booked) + t / 1440; }
+      const status = normStatus(v[c.status]);
       let cancelAt = c.cancel != null ? parseDateTime(v[c.cancel]) : null;
       if (cancelAt != null && c.cancelTime != null){ const t = parseTime(v[c.cancelTime]); if (t != null) cancelAt = Math.floor(cancelAt) + t / 1440; }
-      rows.push({ date, start, dur, prov: txt(v[c.prov]), event: txt(v[c.event]), status: normStatus(v[c.status]), rawStatus: txt(v[c.status]), loc: c.loc != null ? txt(v[c.loc]) : '', booked, cancelAt, reason: c.reason != null ? txt(v[c.reason]) : '', pt: c.pt != null ? txt(v[c.pt]) : '', mrn: c.mrn != null ? txt(v[c.mrn]) : '', payer: c.payer != null ? txt(v[c.payer]) : '' });
+      // a cancelled visit's Last Modified date/time is when it was cancelled; it wins over a Cancel Date column, which is the fallback
+      let modAt = c.modified != null ? parseDateTime(v[c.modified]) : null;
+      if (modAt != null && c.modifiedTime != null){ const t = parseTime(v[c.modifiedTime]); if (t != null) modAt = Math.floor(modAt) + t / 1440; }
+      if (status === 'Cancelled' && modAt != null) cancelAt = modAt;
+      else if (status !== 'Cancelled') cancelAt = null;
+      rows.push({ date, start, dur, prov: txt(v[c.prov]), event: txt(v[c.event]), status, rawStatus: txt(v[c.status]), loc: c.loc != null ? txt(v[c.loc]) : '', booked, cancelAt, reason: c.reason != null ? txt(v[c.reason]) : '', pt: c.pt != null ? txt(v[c.pt]) : '', mrn: c.mrn != null ? txt(v[c.mrn]) : '', payer: c.payer != null ? txt(v[c.payer]) : '' });
     }
     const dates = rows.map(x => x.date);
     return { rows, header: h, runAt: findRunDate(values, h.row), skipped, min: dates.length ? Math.min(...dates) : null, max: dates.length ? Math.max(...dates) : null,
-      has: { booked: c.booked != null, cancel: c.cancel != null, reason: c.reason != null, dur: c.dur != null || c.end != null, loc: c.loc != null, pt: c.pt != null, mrn: c.mrn != null, payer: c.payer != null } };
+      has: { booked: c.booked != null, cancel: c.cancel != null || c.modified != null, modified: c.modified != null, reason: c.reason != null, dur: c.dur != null || c.end != null, loc: c.loc != null, pt: c.pt != null, mrn: c.mrn != null, payer: c.payer != null } };
   }
 
   // ---------- analysis ----------
