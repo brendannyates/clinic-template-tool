@@ -17,6 +17,7 @@ Hard rules:
 - Template exceptions (1.5.0): `Template Exceptions` tab, parsed by `TX.parse`, passed to `TE.analyze` as `input.exceptions` (active only) and laid over the slots there (`sl.ex`; off/closed → `sl.pto`, admin → blocked "Admin (exception)", coverage on the absent provider's template → moved to the covering provider for that day). Never edit template grids to record time off, and never drop visits for it: history stays. `R.exceptions` is the provider-impact list; the template exceptions are `R.tplExceptions`. The tab is written whole with every row (Removed ones too). Closures are Provider "Clinic closed", as in the IVK Tracker.
 - Call-out Tracker and Waitlist tabs hold LASFIR and MRN only. New tabs are never added to a Clinic Eligibility (SE) file.
 - PTO for now is entered by hand (Source Manual); a Rippling report import is planned and should fill the same columns (Source Rippling, Status Submitted).
+- TMS access (1.6.0): `TA.tmsAccess` makes one record per patient per day; `TA.tmsPivot` must stay self-contained (no TE, no closures): the exported HTML embeds it with `toString()`, and `tests/planning.test.js` checks that. Regions live on the `Clinic Regions` tab (Location, Region).
 - Design: the IVK Tracker's tokens and IBM Plex Sans (`assets/fonts`); the rail (`railHTML`) replaces the old header tabs. Keep new views on the same cards, pills (`.chip`) and kpis.
 
 Workflow: edit → `npm test` → check the pane at about 350 px and full screen → commit with a plain-English message → push `main` → confirm GitHub Pages is live.

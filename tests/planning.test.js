@@ -144,3 +144,30 @@ test('access demand: weeks past the end of the report claim no gap', () => {
   const past = A.rows.filter(r => r.week > R.maxD);
   assert.ok(past.length && past.every(r => r.beyond && r.gap === null));
 });
+
+test('TMS access: treatments, unique patients and accelerated mix, grouped and drilled', () => {
+  const rows = [];
+  const tx = (date, H, p, loc, payer, chair = 'Castro MagV1', status = 'Kept') => rows.push(ap(date, H, 0, chair, EV.tms, status, { p, loc, payer }));
+  // Castro: patient 1 accelerated (2 a day) on two days, patient 2 once a day; Austin: patient 3 accelerated on NeuroStar, patient 4 cancelled
+  tx(MON, 8, 1, 'Castro', 'Kaiser'); tx(MON, 13, 1, 'Castro', 'Kaiser'); tx(MON + 1, 8, 1, 'Castro', 'Kaiser'); tx(MON + 1, 13, 1, 'Castro', 'Kaiser');
+  tx(MON, 9, 2, 'Castro', 'Aetna'); tx(MON + 1, 9, 2, 'Castro', 'Aetna');
+  tx(MON + 35, 8, 3, 'Austin', 'Kaiser', 'Austin NeuroStar 1'); tx(MON + 35, 14, 3, 'Austin', 'Kaiser', 'Austin NeuroStar 1');
+  tx(MON + 35, 9, 4, 'Austin', 'Aetna', 'Austin NeuroStar 1', 'Cancelled');
+  const region = new Map([['Castro', 'Bay Area'], ['Austin', 'Texas']]);
+  const T = TA.tmsAccess(rows, REF, { region });
+  assert.equal(T.recs.length, 5, 'patient-days, the cancelled one left out');
+  const all = TA.tmsPivot(T.recs, 'loc', {});
+  assert.deepEqual([all.total.treatments, all.total.patients, all.total.accelPatients, all.total.accelTreatments], [8, 3, 2, 6]);
+  const castro = all.rows.find(r => r.key === 'Castro');
+  assert.equal(castro.patients, 2); assert.equal(castro.accelPatients, 1); assert.equal(castro.accelPtShare, 0.5); assert.equal(castro.treatments, 6); assert.equal(castro.txShare, 0.75);
+  const reg = TA.tmsPivot(T.recs, 'region', {}); assert.deepEqual(reg.rows.map(r => r.key), ['Bay Area', 'Texas']);
+  const austinPay = TA.tmsPivot(T.recs, 'payer', { loc: 'Austin' });
+  assert.deepEqual(austinPay.rows.map(r => [r.key, r.accelPatients, r.patients]), [['Kaiser', 1, 1]]);
+  assert.equal(TA.tmsPivot(T.recs, 'device', { region: 'Texas' }).rows[0].key, 'NeuroStar');
+  const months = TA.tmsPivot(T.recs, 'month', {}); assert.deepEqual(months.rows.map(r => r.key), ['2026-03', '2026-04']);
+  const pts = TA.tmsPatients(T.recs, { loc: 'Castro' }); assert.equal(pts[0].mrn, '900001'); assert.equal(pts[0].accelDays, 2);
+  assert.equal(TA.tmsAccess(rows, REF, { status: 'upcoming', asOf: MON }).recs.length, 0);
+  // the exported report runs the same function, so it can't lean on anything outside itself
+  const fn = new Function('return ' + TA.tmsPivot.toString())();
+  assert.deepEqual(fn(T.recs, 'loc', {}).total, all.total);
+});
