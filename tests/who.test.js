@@ -10,7 +10,7 @@ function loadApp({ storage, docs } = {}){
   const later = (f, ms) => { const h = setTimeout(f, ms); if (h.unref) h.unref(); return h; };
   const sandbox = { console, setTimeout: later, clearTimeout, Office: undefined, window: { scrollTo(){} }, location: { href: 'https://x/taskpane.html', search: '' }, localStorage: storage || memStorage(),
     document: { querySelector: s => els[s] || (els[s] = el()), querySelectorAll: () => [], addEventListener(k, f){ (on[k] = on[k] || []).push(f); }, createElement: el, head: el() } };
-  sandbox.TE = require('../engine.js'); sandbox.TC = require('../cadence.js'); sandbox.TP = require('../pto.js'); sandbox.PayerRules = require('../payer-rules.js'); sandbox.SoharCore = require('../core.js'); sandbox.SoharRules = require('../rules.js'); sandbox.self = sandbox;
+  sandbox.TE = require('../engine.js'); sandbox.TC = require('../cadence.js'); sandbox.TP = require('../pto.js'); sandbox.TX = require('../exceptions.js'); sandbox.TA = require('../access.js'); sandbox.TB = require('../builder.js'); sandbox.TO = require('../callouts.js'); sandbox.PayerRules = require('../payer-rules.js'); sandbox.SoharCore = require('../core.js'); sandbox.SoharRules = require('../rules.js'); sandbox.self = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;this.__api = { S, OfficeStore, RemoteStore, RELAY_OPS, reload, render, seBy, userList, withUser, pickOrder, cleanName, wbKeyOf, whoRec, whoToday, whoPick, dayIso, BOOT };', sandbox);
   const api = sandbox.__api, d = docs || {};
@@ -158,14 +158,14 @@ test('toolbar: refresh, full screen, light / dark; the theme is kept and passed 
   // the loading and name screens have no home spot
   o.api.S.picking = true; o.api.render(); assert.ok(!html(o).includes('du-home'));
   const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
-  // 1.2.1 (Brendan, 11/10): its own window first, the in-Excel frame only when the browser blocks the window
-  assert.ok(src.includes("const FULL_WINDOW = { height: 95, width: 95, displayInIframe: false };") && src.includes("const FULL_FRAME = { height: 95, width: 95, displayInIframe: true };"), 'own window, frame fallback');
+  // 1.5.0 (Brendan, 11/30): full screen opens inside the Excel window, never a separate one
+  assert.ok(src.includes("const FULL_FRAME = { height: 95, width: 95, displayInIframe: true };") && !src.includes('displayInIframe: false'), 'in-Excel frame only');
   assert.ok(src.includes("'?mode=dialog&theme=' + S.theme"), 'full screen opens in the pane’s theme');
 });
 
 test('release: APP_VERSION, package.json and every ?v= agree', () => {
   const v = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8').match(/const APP_VERSION = '([\d.]+)'/)[1];
-  assert.equal(v, '1.4.0');
+  assert.equal(v, '1.5.0');
   assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version, v);
   const found = [...fs.readFileSync(path.join(__dirname, '..', 'taskpane.html'), 'utf8').matchAll(/\?v=([\d.]+)/g)].map(m => m[1]);
   assert.ok(found.length); eq([...new Set(found)], [v]);

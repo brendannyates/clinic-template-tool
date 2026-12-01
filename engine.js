@@ -273,6 +273,9 @@
     bookedTime: /^(create(d)?\s*time|scheduled\s*time|booked\s*time|entry\s*time)$/i,
     cancel: /^(cancel(l)?(ed)?\s*(date|on|dt|date\/time|timestamp)?|date\s*cancel(l)?(ed)?|cxl\s*(date|dt))$/i,
     cancelTime: /^(cancel(l)?(ed)?\s*time|cxl\s*time)$/i,
+    // Last Modified is the cancel time stamp for cancelled visits: cancelling is the last change staff make (Brendan, 11/30)
+    modified: /^((last|date)\s*)?(mod(ified|ify)?|chg|change(d)?|updated?)\.?\s*(date|dt|on|date\/time|timestamp)?$|^(date\s*)?last\s*(mod(ified)?|changed?|updated?)$/i,
+    modifiedTime: /^((last)\s*)?(mod(ified|ify)?|chg|change(d)?|updated?)\.?\s*(time|tm)$/i,
     reason: /^(cancel(l)?(ation)?\s*reason|reason|cxl\s*reason|cancel\s*code)$/i,
     // Sohar v0.30 clinic workbooks carry LASFIR, never names
     pt: /^((pat\.?|patient|pt\.?|person)\s*name|patient|lasfir)$/i,
@@ -308,13 +311,19 @@
       if (dur == null && start != null && endT != null && endT > start) dur = endT - start;
       let booked = c.booked != null ? parseDateTime(v[c.booked]) : null;
       if (booked != null && c.bookedTime != null){ const t = parseTime(v[c.bookedTime]); if (t != null) booked = Math.floor(booked) + t / 1440; }
+      const status = normStatus(v[c.status]);
       let cancelAt = c.cancel != null ? parseDateTime(v[c.cancel]) : null;
       if (cancelAt != null && c.cancelTime != null){ const t = parseTime(v[c.cancelTime]); if (t != null) cancelAt = Math.floor(cancelAt) + t / 1440; }
-      rows.push({ date, start, dur, prov: txt(v[c.prov]), event: txt(v[c.event]), status: normStatus(v[c.status]), rawStatus: txt(v[c.status]), loc: c.loc != null ? txt(v[c.loc]) : '', booked, cancelAt, reason: c.reason != null ? txt(v[c.reason]) : '', pt: c.pt != null ? txt(v[c.pt]) : '', mrn: c.mrn != null ? txt(v[c.mrn]) : '', payer: c.payer != null ? txt(v[c.payer]) : '' });
+      // a cancelled visit's Last Modified date/time is when it was cancelled; it wins over a Cancel Date column, which is the fallback
+      let modAt = c.modified != null ? parseDateTime(v[c.modified]) : null;
+      if (modAt != null && c.modifiedTime != null){ const t = parseTime(v[c.modifiedTime]); if (t != null) modAt = Math.floor(modAt) + t / 1440; }
+      if (status === 'Cancelled' && modAt != null) cancelAt = modAt;
+      else if (status !== 'Cancelled') cancelAt = null;
+      rows.push({ date, start, dur, prov: txt(v[c.prov]), event: txt(v[c.event]), status, rawStatus: txt(v[c.status]), loc: c.loc != null ? txt(v[c.loc]) : '', booked, cancelAt, reason: c.reason != null ? txt(v[c.reason]) : '', pt: c.pt != null ? txt(v[c.pt]) : '', mrn: c.mrn != null ? txt(v[c.mrn]) : '', payer: c.payer != null ? txt(v[c.payer]) : '' });
     }
     const dates = rows.map(x => x.date);
     return { rows, header: h, runAt: findRunDate(values, h.row), skipped, min: dates.length ? Math.min(...dates) : null, max: dates.length ? Math.max(...dates) : null,
-      has: { booked: c.booked != null, cancel: c.cancel != null, reason: c.reason != null, dur: c.dur != null || c.end != null, loc: c.loc != null, pt: c.pt != null, mrn: c.mrn != null, payer: c.payer != null } };
+      has: { booked: c.booked != null, cancel: c.cancel != null || c.modified != null, modified: c.modified != null, reason: c.reason != null, dur: c.dur != null || c.end != null, loc: c.loc != null, pt: c.pt != null, mrn: c.mrn != null, payer: c.payer != null } };
   }
 
   // ---------- analysis ----------
@@ -372,7 +381,13 @@
       appts.push(x);
     }
 
-    // lay the templates over the calendar
+    // lay the templates over the calendar, with the template exceptions (exceptions.js) on top: a closure or a provider's time off
+    // closes the slots it covers (they count like PTO), admin time turns them into admin, and coverage that works the absent
+    // provider's template moves those slots to the covering provider (replacing that provider's own slots that day)
+    const EX = (input.exceptions || []).filter(e => e && e.status !== 'Removed');
+    const exAt = (prov, d, min, len) => { let hit = null; for (const e of EX){ if (d < e.from || d > e.to || (!e.closed && e.provider !== prov)) continue;
+      if ((e.start != null || e.end != null) && !(min < (e.end ?? 1440) && (e.start ?? 0) < min + len)) continue; if (e.closed) return e; if (!hit) hit = e; } return hit; };
+    const moved = new Map();   // covering provider|date -> slots taken over from the absent provider
     const slots = []; const slotIdx = new Map(); const unknownTypes = new Map();
     const horizon = maxD;
     for (const [prov, list] of tByProv){
@@ -385,10 +400,23 @@
         for (const s of day){
           const st = slotTypeOf(stMap, s.type); if (st.unknown) unknownTypes.set(s.type, (unknownTypes.get(s.type) || 0) + 1);
           const sl = { prov, date: d, min: s.min, len: s.len, type: st.type, st, tpl: t, occ: [], nonpt: null, pto: false };
+          const e = EX.length ? exAt(prov, d, s.min, s.len) : null;
+          if (e){
+            sl.ex = e;
+            if (e.kind === 'admin'){ if (st.kind === 'clinical'){ sl.st = { type: 'Admin (exception)', kind: 'blocked', terms: [], any: false }; sl.type = sl.st.type; sl.wasType = st.type; } }
+            else if (!e.closed && e.cov && e.useTpl){ sl.prov = e.cov; sl.covering = prov; const k = e.cov + '|' + d; if (!moved.has(k)) moved.set(k, []); moved.get(k).push(sl); continue; }
+            else sl.pto = true;
+          }
           arr.push(sl); slots.push(sl);
         }
         arr.sort((a, b) => a.min - b.min); slotIdx.set(key, arr);
       }
+    }
+    // coverage on the absent provider's template: those slots replace the covering provider's own that day
+    for (const [k, list] of moved){
+      const own = slotIdx.get(k) || []; const drop = new Set(own);
+      for (let i = slots.length - 1; i >= 0; i--) if (drop.has(slots[i])) slots.splice(i, 1);
+      slots.push(...list); slotIdx.set(k, list.slice().sort((a, b) => a.min - b.min));
     }
     // place each visit into the slots it overlaps
     const exceptions = [];
@@ -520,7 +548,7 @@
       offMix,
       exceptions: exceptions.sort((a, b) => a.date - b.date || (a.time || 0) - (b.time || 0)),
       hasLate: allAppts.some(a => a.cancelAt != null), hasBooked: allAppts.some(a => a.booked != null),
-      slotCount: slots.length, apptCount: appts.length, slots, appts, stMap, ref,
+      slotCount: slots.length, apptCount: appts.length, slots, appts, stMap, ref, tplExceptions: EX,
     };
   }
 

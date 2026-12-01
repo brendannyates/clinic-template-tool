@@ -1,6 +1,17 @@
 {
   "updates": [
     {
+      "id": "2026-11-30-planning",
+      "date": "2026-11-30",
+      "bullets": [
+        "Changed: A new look, matching the IVK Tracker, with the pages in a rail on the left. Full screen now opens inside Excel.",
+        "New: Planning → Time off & closures. Enter PTO, half days, call-outs, admin time and holidays as exceptions to a provider's template; each stays flagged until it's submitted and matches NextGen.",
+        "New: Planning → Call-outs & waitlist, Template builder and Contract check. Access → Access demand with an export report. Patients → TMS same-day.",
+        "New: PTO impact can save its time off and the suggested admin blocks as exceptions.",
+        "Changed: A cancelled visit's Last Modified date and time now counts as when it was cancelled, for late cancels and 3NA history."
+      ]
+    },
+    {
       "id": "2026-11-30-pto-impact",
       "date": "2026-11-30",
       "bullets": [
