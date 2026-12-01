@@ -75,7 +75,7 @@ function loadApp(Excel, extra){
   const sandbox = { console, setTimeout: later, clearTimeout, Excel, Office: undefined, window: {}, location: { href: 'https://x/taskpane.html', search: '' },
     localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } },
     document: { querySelector: s => els[s] || (els[s] = el()), querySelectorAll: () => [], addEventListener(k, f){ (on[k] = on[k] || []).push(f); }, createElement: el, head: el() } };
-  sandbox.TE = require('../engine.js'); sandbox.TC = require('../cadence.js'); sandbox.TP = require('../pto.js'); sandbox.TX = require('../exceptions.js'); sandbox.TA = require('../access.js'); sandbox.TB = require('../builder.js'); sandbox.TO = require('../callouts.js'); sandbox.PayerRules = PR; sandbox.SoharCore = C; sandbox.SoharRules = R; sandbox.SoharFees = F; sandbox.CTTPricing = PRICE; sandbox.self = sandbox;
+  sandbox.TE = require('../engine.js'); sandbox.TC = require('../cadence.js'); sandbox.TP = require('../pto.js'); sandbox.TX = require('../exceptions.js'); sandbox.TA = require('../access.js'); sandbox.TB = require('../builder.js'); sandbox.TO = require('../callouts.js'); sandbox.TV = require('../tmspivot.js'); sandbox.PayerRules = PR; sandbox.SoharCore = C; sandbox.SoharRules = R; sandbox.SoharFees = F; sandbox.CTTPricing = PRICE; sandbox.self = sandbox;
   Object.assign(sandbox, extra || {});
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;this.__api = { OfficeStore, S, reload, render, seWrite, openFull, askCloseFull };', sandbox);

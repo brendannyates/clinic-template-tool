@@ -86,7 +86,7 @@ function loadApp(Excel, extra){
   const later = (f, ms) => { const h = setTimeout(f, ms); if (h.unref) h.unref(); return h; };
   const sandbox = { console, setTimeout: later, clearTimeout, Excel, Office: undefined, window: {}, location: { href: 'https://x/taskpane.html', search: '' },
     document: { querySelector: s => els[s] || (els[s] = el()), querySelectorAll: () => [], addEventListener(k, f){ (on[k] = on[k] || []).push(f); }, createElement: el, head: el() } };
-  sandbox.TE = require('../engine.js'); sandbox.TC = require('../cadence.js'); sandbox.TP = require('../pto.js'); sandbox.TX = require('../exceptions.js'); sandbox.TA = require('../access.js'); sandbox.TB = require('../builder.js'); sandbox.TO = require('../callouts.js'); sandbox.PayerRules = PR; sandbox.SoharCore = C; sandbox.SoharRules = R; sandbox.self = sandbox;
+  sandbox.TE = require('../engine.js'); sandbox.TC = require('../cadence.js'); sandbox.TP = require('../pto.js'); sandbox.TX = require('../exceptions.js'); sandbox.TA = require('../access.js'); sandbox.TB = require('../builder.js'); sandbox.TO = require('../callouts.js'); sandbox.TV = require('../tmspivot.js'); sandbox.PayerRules = PR; sandbox.SoharCore = C; sandbox.SoharRules = R; sandbox.self = sandbox;
   Object.assign(sandbox, extra || {});
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;this.__api = { OfficeStore, RemoteStore, RELAY_OPS, S, prepare, reload, render, seWrite, shownViews, navGroups, currentView };', sandbox);

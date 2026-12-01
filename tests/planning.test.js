@@ -171,3 +171,29 @@ test('TMS access: treatments, unique patients and accelerated mix, grouped and d
   const fn = new Function('return ' + TA.tmsPivot.toString())();
   assert.deepEqual(fn(T.recs, 'loc', {}).total, all.total);
 });
+
+test('TMS pivot: Region › Clinic › Type tree, share of parent, patient type, payer mix and the MRNs behind a count', () => {
+  const TV = require('../tmspivot.js');
+  const rows = [];
+  const tx = (date, H, p, loc, payer, chair) => rows.push(ap(date, H, 0, chair, EV.tms, 'Kept', { p, loc, payer }));
+  tx(MON, 8, 1, 'Castro', 'Kaiser', 'Castro MagV1'); tx(MON, 13, 1, 'Castro', 'Kaiser', 'Castro MagV1');      // accelerated, MagV
+  tx(MON, 9, 2, 'Castro', 'Aetna', 'Castro NeuroStar'); tx(MON + 1, 9, 2, 'Castro', 'Aetna', 'Castro NeuroStar');
+  tx(MON, 8, 3, 'Austin', 'Kaiser', 'Austin MagV1'); tx(MON, 14, 3, 'Austin', 'Kaiser', 'Austin MagV1');       // accelerated
+  for (let i = 0; i < 4; i++) tx(MON + i, 10, 4, 'Austin', 'Medicare', 'Austin MagV1');
+  const recs = TA.tmsAccess(rows, REF, { region: new Map([['Castro', 'Bay Area'], ['Austin', 'Texas']]) }).recs;
+  const T = TV.tree(recs, ['region', 'loc', 'device'], {});
+  assert.deepEqual([T.patients, T.tx, T.accelPatients, T.accelTx], [4, 10, 2, 4]);
+  assert.equal(T.accelPtPct, 0.5); assert.equal(T.volAccPct, 0.4, 'accelerated patients’ treatments: 2 + 2 of 10');
+  const texas = T.children.find(n => n.key === 'Texas'); assert.equal(texas.share, 0.6);
+  const castro = TV.find(T, 'region=Bay Area|loc=Castro'); assert.equal(castro.share, 1, 'Castro is all of Bay Area');
+  const magv = castro.children.find(n => n.key === 'MagV'); assert.equal(magv.share, 0.5); assert.equal(magv.accelPatients, 1);
+  // filters on any field, and Patient type (accelerated anywhere in the filtered data)
+  const k = TV.tree(recs, ['loc'], { payer: ['Kaiser'] }); assert.deepEqual([k.patients, k.tx, k.accelPatients], [2, 4, 2]);
+  const st = TV.tree(recs, ['loc'], { ptype: ['Standard'] }); assert.deepEqual([st.patients, st.tx, st.accelPatients], [2, 6, 0]);
+  // the MRNs behind Austin's accelerated count
+  const austin = TV.find(T, 'region=Texas|loc=Austin');
+  const ps = TV.patients(austin.recs, austin.accSet); assert.deepEqual(ps.map(p => p.mrn), ['900003']); assert.equal(ps[0].payers.has('Kaiser'), true);
+  // the export embeds the factory: it has to work with nothing around it
+  const copy = new Function('return (' + TV.factory.toString() + ')()')();
+  assert.deepEqual(copy.tree(recs, ['region'], {}).children.map(n => [n.key, n.tx]), T.children.map(n => [n.key, n.tx]));
+});
