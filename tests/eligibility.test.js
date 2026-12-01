@@ -227,7 +227,7 @@ test('nav: groups with sub-tabs; a clinic file shows only the Sohar views unless
   const st = o => Object.assign({ SE: null, R: null, opts: {}, view: 'overview' }, o);
   const plain = x => JSON.parse(JSON.stringify(x));   // arrays from the app's vm realm
   const groups = s => plain(api.navGroups(s).map(g => [g.k, g.views]));
-  // no clinic file: every template view (1.4.0 adds Planning, Access demand and TMS same-day)
+  // no clinic file: every template view (1.5.0 adds Planning, Access demand and TMS same-day)
   assert.deepEqual(plain(api.shownViews(st({ R: {} }))), ['overview', 'templates', 'access', 'cadence', 'funnel', 'recall', 'visits', 'impact', 'trends', 'exceptions', 'pto', 'callouts', 'builder', 'contract', 'demand', 'tmsday', 'setup']);
   assert.deepEqual(groups(st({ R: {} })), [['schedule', ['overview', 'templates', 'impact', 'trends', 'visits']], ['planning', ['exceptions', 'pto', 'callouts', 'builder', 'contract']], ['patients', ['cadence', 'funnel', 'recall', 'tmsday']], ['coverage', ['demand', 'access']], ['setup', ['setup']]]);
   assert.equal(api.currentView(st({})), 'setup', 'no data yet: Setup');

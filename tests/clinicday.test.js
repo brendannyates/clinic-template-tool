@@ -226,7 +226,7 @@ test('pricing.js: null without fee tables; an intervention is never priced; MD v
   assert.ok(md.amount > 0 && np.amount > 0, JSON.stringify([md, np]));
 });
 
-test('full screen (1.4.0): inside the Excel window only, and closing asks first', async () => {
+test('full screen (1.5.0): inside the Excel window only, and closing asks first', async () => {
   const calls = [], unload = {};
   const dlg = { addEventHandler(){}, messageChild(){}, close(){} };
   const Office = { onReady(){}, AsyncResultStatus: { Succeeded: 'succeeded', Failed: 'failed' }, EventType: { DialogMessageReceived: 'm', DialogEventReceived: 'e' },

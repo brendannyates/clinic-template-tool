@@ -40,7 +40,7 @@ Late cancels, lead time, release bookings and rebuilt 3NA history need **Last Mo
 
 **Write report tabs** puts the results on `TA ` tabs (counts only, no patient fields). **Recall → Write patient tabs** writes `PT ` tabs that list patients by LASFIR code only (no names or record numbers).
 
-## Planning, access and TMS (1.4.0)
+## Planning, access and TMS (1.5.0)
 
 The pane uses the MHS tracker design language (IVK Tracker: IBM Plex Sans, a left rail grouped Schedule / Planning / Patients / Access / Setup, cards and pills; a bar across the top in a narrow pane). Full screen opens inside the Excel window.
 

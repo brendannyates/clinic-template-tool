@@ -1,7 +1,7 @@
 // Clinic Template Tool: Excel add-in front end. Analysis lives in engine.js (TE).
 // Clinic Eligibility files use Sohar's own core.js / rules.js (SoharCore / SoharRules, byte-identical copies).
 'use strict';
-const APP_VERSION = '1.4.0';   // bump with every ?v= in taskpane.html
+const APP_VERSION = '1.5.0';   // bump with every ?v= in taskpane.html
 const SC = SoharCore, SR = SoharRules;
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -346,7 +346,7 @@ function openFull(){
   const base = location.href.replace(/[?#].*$/, '') + '?mode=dialog&theme=' + S.theme;   // opens in the pane's light / dark
   // the Dev Updates already dismissed here go along, so full screen doesn't show them again
   const url = window.DevUpdates ? DevUpdates.dialogUrl(base) : base;
-  // 1.4.0 (Brendan, 11/30): full screen opens inside the Excel window (an in-page Office dialog), never a separate window,
+  // 1.5.0 (Brendan, 11/30): full screen opens inside the Excel window (an in-page Office dialog), never a separate window,
   // the way the IVK Tracker and Call Pool PTO do it. Every read and write still goes through this pane.
   Office.context.ui.displayDialogAsync(url, FULL_FRAME, res => {
     if (res.status !== Office.AsyncResultStatus.Succeeded){ toast('bad', 'Couldn’t open full screen: ' + esc(res.error && res.error.message)); return; }
