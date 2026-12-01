@@ -1,7 +1,7 @@
 // Clinic Template Tool: Excel add-in front end. Analysis lives in engine.js (TE).
 // Clinic Eligibility files use Sohar's own core.js / rules.js (SoharCore / SoharRules, byte-identical copies).
 'use strict';
-const APP_VERSION = '1.5.0';   // bump with every ?v= in taskpane.html
+const APP_VERSION = '1.6.0';   // bump with every ?v= in taskpane.html
 const SC = SoharCore, SR = SoharRules;
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -9,9 +9,9 @@ const pct = (x, d = 0) => x == null || isNaN(x) ? '—' : (x * 100).toFixed(d) +
 const num = x => x == null || isNaN(x) ? '—' : Math.round(x).toLocaleString();
 const days = x => x == null ? '—' : x + (x === 1 ? ' day' : ' days');
 
-const SHEETS = { appt: 'Appointment List', ref: 'Ref', st: 'Slot Types', prov: 'Providers', hist: 'TA 3NA History', eskst: 'PT ESK Status', pcr: 'Payer Credential Rules', ex: 'Template Exceptions', co: 'Call-out Tracker', wl: 'Waitlist' };
+const SHEETS = { appt: 'Appointment List', ref: 'Ref', st: 'Slot Types', prov: 'Providers', hist: 'TA 3NA History', eskst: 'PT ESK Status', pcr: 'Payer Credential Rules', ex: 'Template Exceptions', co: 'Call-out Tracker', wl: 'Waitlist', rg: 'Clinic Regions' };
 const OUT_PREFIX = 'TA ', PT_PREFIX = 'PT ';   // TA tabs are counts only; PT tabs list patients by LASFIR code
-const VIEWS = [['overview', 'Overview'], ['templates', 'Templates'], ['access', 'Access'], ['cadence', 'Cadence'], ['funnel', 'Funnel'], ['recall', 'Recall'], ['visits', 'Visits'], ['impact', 'Provider impact'], ['trends', 'Trends'], ['exceptions', 'Time off & closures'], ['pto', 'PTO impact'], ['callouts', 'Call-outs & waitlist'], ['builder', 'Template builder'], ['contract', 'Contract check'], ['demand', 'Access demand'], ['tmsday', 'TMS same-day'], ['eligibility', 'Eligibility'], ['benefits', 'Benefits'], ['payers', 'Payers'], ['setup', 'Setup']];
+const VIEWS = [['overview', 'Overview'], ['templates', 'Templates'], ['access', 'Access'], ['cadence', 'Cadence'], ['funnel', 'Funnel'], ['recall', 'Recall'], ['visits', 'Visits'], ['impact', 'Provider impact'], ['trends', 'Trends'], ['exceptions', 'Time off & closures'], ['pto', 'PTO impact'], ['callouts', 'Call-outs & waitlist'], ['builder', 'Template builder'], ['contract', 'Contract check'], ['demand', 'Access demand'], ['tmsday', 'TMS access'], ['eligibility', 'Eligibility'], ['benefits', 'Benefits'], ['payers', 'Payers'], ['setup', 'Setup']];
 const VIEW_LABEL = Object.fromEntries(VIEWS);
 // top tabs; a group with more than one visible view gets a sub-tab row
 const NAV = [['schedule', 'Schedule', ['overview', 'templates', 'impact', 'trends', 'visits']], ['planning', 'Planning', ['exceptions', 'pto', 'callouts', 'builder', 'contract']], ['patients', 'Patients', ['cadence', 'funnel', 'recall', 'tmsday']], ['coverage', 'Access', ['demand', 'access', 'eligibility', 'benefits', 'payers']], ['setup', 'Setup', ['setup']]];
@@ -427,7 +427,7 @@ function prepare(raw){
     prov: cfgRows(raw.cfg.prov, SPEC.prov).map(p => ({ name: String(p.name || '').trim(), label: String(p.label || '').trim(), cred: String(p.cred || '').trim(), include: p.include, clinical: p.clinical === '' || p.clinical == null ? null : +p.clinical, admin: p.admin === '' || p.admin == null ? null : +p.admin })), provExists: !!raw.cfg.prov,
     // template exceptions (time off, call-outs, admin time, closures): every row, removed ones too, so a save keeps them
     exAll: TX.parse(raw.cfg.ex, { keepRemoved: true }), exExists: !!raw.cfg.ex,
-    coRows: raw.cfg.co || [], wlRows: raw.cfg.wl || [],
+    coRows: raw.cfg.co || [], wlRows: raw.cfg.wl || [], rgRows: raw.cfg.rg || [],
     eskStatus: raw.cfg.eskst ? TC.readEskStatus(raw.cfg.eskst) : null,
     payerRules: raw.cfg.pcr ? PayerRules.read(raw.cfg.pcr) : null,
     hist: cfgRows(raw.cfg.hist, SPEC.hist).map(h => ({ date: TE.parseDate(h.date), prov: String(h.prov || ''), type: String(h.type || ''), next: h.next === '' ? null : +h.next, third: h.third === '' ? null : +h.third, open: +h.open || 0 })),
@@ -1035,18 +1035,114 @@ function vDemand(){
   return form + tiles + table;
 }
 
-// ---------- TMS same-day ----------
+// ---------- TMS access ----------
+// Treatments booked and unique patients by region, clinic, payer, device, month or week, with the accelerated mix (patients with 2+
+// treatments on a day): by patients and by treatments. Click a row to drill into it; the breadcrumb steps back. Chairs included.
+const TMS_ORDER = ['region', 'loc', 'payer', 'device', 'month', 'week'];
+const tmLabel = (by, key) => by === 'month' && /^\d{4}-\d{2}$/.test(key) ? new Date(+key.slice(0, 4), +key.slice(5) - 1, 1).toLocaleString('en-US', { month: 'short', year: 'numeric' }) : by === 'week' && /^\d{4}-\d{2}-\d{2}$/.test(key) ? 'Week of ' + TE.mdy(TE.parseDate(key)) : key;
+const dimName = k => (TA.TMS_DIMS.find(d => d[0] === k) || [k, k])[1];
+function tmsState(){
+  if (S.tm) return S.tm;
+  const ap = S.data.ap; return (S.tm = { from: ap.min != null ? TE.iso(ap.min) : '', to: ap.max != null ? TE.iso(ap.max) : '', status: 'booked', by: 'loc', trend: 'month', drill: [] });
+}
+function tmsData(){
+  const t = tmsState(), d = S.data;
+  const key = [t.from, t.to, t.status, d.ap.rows.length, (d.rgRows || []).length].join('|');
+  if (S.TMA && S.TMA.key === key) return S.TMA;
+  return (S.TMA = Object.assign(TA.tmsAccess(d.ap.rows, d.ref, { from: TE.parseDate(t.from), to: TE.parseDate(t.to), status: t.status, asOf: S.R.asOf, region: regionMap() }), { key }));
+}
+function regionMap(){ const m = new Map(); const v = S.data.rgRows || []; const h = (v[0] || []).map(x => String(x || '').trim().toLowerCase()); const li = h.indexOf('location'), ri = h.indexOf('region');
+  if (li >= 0 && ri >= 0) for (const r of v.slice(1)){ const l = String(r[li] || '').trim(), g = String(r[ri] || '').trim(); if (l && g) m.set(l, g); } return m; }
+const tmFilt = () => Object.fromEntries(tmsState().drill.map(x => [x.by, x.key]));
+function tmGrid(P, by, act){
+  const max = Math.max(...P.rows.map(r => r.treatments), 1);
+  return `<div class="tw"><table><thead><tr><th>${esc(dimName(by))}</th><th class="n">Patients</th><th class="n">Accelerated</th><th class="n">% of patients</th><th class="n">Treatments</th><th class="n">On accelerated days</th><th class="n">% of treatments</th><th class="n">Share of patients</th><th class="n">Share of treatments</th></tr></thead><tbody>
+    ${P.rows.map(r => `<tr class="click" data-act="${act}" data-by="${by}" data-v="${esc(r.key)}" title="Drill into ${esc(tmLabel(by, r.key))}"><td><b>${esc(tmLabel(by, r.key))}</b></td><td class="n">${num(r.patients)}</td><td class="n">${num(r.accelPatients)}</td><td class="n">${r.accelPatients ? pillOf(r.accelPtShare >= 0.25 ? 'warn' : 'mute', pct(r.accelPtShare)) : '—'}</td>
+      ${barCell(r.treatments, max, num(r.treatments))}<td class="n">${num(r.accelTreatments)}</td><td class="n">${r.accelTreatments ? pct(r.accelTxShare) : '—'}</td><td class="n">${pct(r.ptShare)}</td><td class="n">${pct(r.txShare)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No TMS treatments here.</td></tr>'}
+    ${P.rows.length > 1 ? `<tr class="tot"><td><b>Total</b></td><td class="n"><b>${num(P.total.patients)}</b></td><td class="n"><b>${num(P.total.accelPatients)}</b></td><td class="n">${pct(P.total.accelPtShare)}</td><td class="n"><b>${num(P.total.treatments)}</b></td><td class="n"><b>${num(P.total.accelTreatments)}</b></td><td class="n">${pct(P.total.accelTxShare)}</td><td></td><td></td></tr>` : ''}
+    </tbody></table></div>`;
+}
 function vTmsDay(){
-  const d = S.data, f = S.f, P = s => TE.parseDate(s);
-  const T = S.TMS = TA.tmsSameDay(d.ap.rows, d.ref, { from: P(f.from), to: P(f.to), locs: f.loc ? new Set([f.loc]) : null, asOf: S.R.asOf });
-  const g = (title, rows, label) => `<div class="card"><h2>${title}</h2><div class="tw"><table><thead><tr><th>${label}</th><th class="n">Patients</th><th class="n">Days</th><th class="n">Treatments</th><th class="n">Upcoming days</th></tr></thead><tbody>
-    ${rows.map(r => `<tr><td>${esc(label === 'Week of' ? TE.mdy(+r.key) : r.key)}</td><td class="n">${num(r.patients)}</td>${barCell(r.days, Math.max(...rows.map(x => x.days), 1), num(r.days))}<td class="n">${num(r.treatments)}</td><td class="n">${num(r.upcoming)}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">None.</td></tr>`}</tbody></table></div></div>`;
-  const kp = `<div class="kpis">${kpi('Patients', num(T.patients), `of ${num(T.allPatients)} with TMS treatments`)}${kpi('Days with 2+', num(T.days.length), `${num(T.days.filter(x => !x.past).length)} still to come`)}
-    ${kpi('Extra treatments', num(T.days.reduce((n, x) => n + x.n - 1, 0)), 'beyond one a day')}${kpi('Payers', num(T.byPayer.length), d.ap.has.payer ? 'with same-day treatments' : 'add Payer Name to the report')}</div>`;
-  const list = `<div class="card"><h2>By patient and day <span class="sp"></span><button class="btn sm" data-act="copyTms">Copy list</button></h2><div class="tw" style="max-height:480px"><table><thead><tr><th>Patient</th><th>Day</th><th class="n">Treatments</th><th>Times</th><th class="n">Gap</th><th>Chairs</th><th>Payer</th><th>Clinic</th><th>Status</th></tr></thead><tbody>
-    ${T.days.slice(0, 500).map(x => `<tr><td>${code(x.code)}</td><td>${TE.DAYS[TE.dow(x.date)].slice(0, 3)} ${TE.mdy(x.date)}</td><td class="n">${x.n}</td><td class="small">${x.times.map(m => TE.hhmm(m)).join(', ')}</td><td class="n">${x.gap == null ? '—' : x.gap + ' min'}</td><td class="small">${esc(x.resources.join(', '))}</td><td>${esc(x.payer)}</td><td>${esc(x.loc)}</td><td class="small">${esc([...new Set(x.statuses)].join(', '))}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No patient has two TMS treatments on one day in this range.</td></tr>'}
-    </tbody></table></div><div class="small muted" style="margin-top:6px">TMS treatments (service line TMS, role Treatment on the Ref tab, chairs included), not cancelled, in the page’s date range and location. Two or more for one patient (by MRN, else name) on one day counts once per day. Gap is minutes between the first two.</div></div>`;
-  return kp + `<div class="cols">${g('By clinic', T.byLoc, 'Clinic')}${g('By payer', T.byPayer, 'Payer')}</div>` + `<div class="cols">${g('By clinic and payer', T.byLocPayer, 'Clinic · payer')}${g('By week', T.byWeek, 'Week of')}</div>` + list;
+  const t = tmsState(), D = tmsData(), filt = tmFilt();
+  const used = t.drill.map(x => x.by); if (used.includes(t.by)) t.by = TMS_ORDER.find(k => !used.includes(k)) || t.by;
+  const P = TA.tmsPivot(D.recs, t.by, filt), T = P.total;
+  const form = `<div class="card"><div class="filters" style="padding:0">
+    <label>From<input type="date" data-tm="from" value="${esc(t.from)}"></label><label>To<input type="date" data-tm="to" value="${esc(t.to)}"></label>
+    <label>Treatments<select data-tm="status">${optOf('booked', t.status, 'Booked (not cancelled)')}${optOf('kept', t.status, 'Kept')}${optOf('upcoming', t.status, 'Upcoming')}</select></label>
+    <label>Group by<select data-tm="by">${TA.TMS_DIMS.filter(d => !used.includes(d[0])).map(d => optOf(d[0], t.by, d[1])).join('')}</select></label>
+    <label>Trend<select data-tm="trend">${optOf('month', t.trend, 'Month over month')}${optOf('week', t.trend, 'Week over week')}</select></label>
+    <span class="sp" style="flex:1"></span><button class="btn sm" data-act="tmExport">Interactive HTML</button></div></div>`;
+  const crumbs = `<div class="chips" style="margin:0 0 12px">${[`<button class="chip ${t.drill.length ? 'mute' : 'info'}" data-act="tmCrumb" data-i="0">All TMS</button>`].concat(t.drill.map((x, i) => `<button class="chip ${i === t.drill.length - 1 ? 'info' : 'mute'}" data-act="tmCrumb" data-i="${i + 1}">${esc(dimName(x.by))}: ${esc(tmLabel(x.by, x.key))}</button>`)).join(' › ')}</div>`;
+  const k = `<div class="kpis">${kpi('Treatments', num(T.treatments), `${num(T.accelTreatments)} on accelerated days (${pct(T.accelTxShare)})`)}${kpi('Unique patients', num(T.patients), `${num(T.accelPatients)} accelerated (${pct(T.accelPtShare)})`)}
+    ${kpi('Treatments a patient', T.patients ? (T.treatments / T.patients).toFixed(1) : '—', `${num(T.days)} patient-days`)}${kpi('Accelerated days', num(T.accelDays), '2+ treatments in a day')}</div>`;
+  const grid = `<div class="card"><h2>By ${esc(dimName(t.by).toLowerCase())} <span class="chip mute">click a row to drill in</span></h2>${tmGrid(P, t.by, 'tmDrill')}
+    <div class="small muted" style="margin-top:6px">Accelerated: a patient with 2 or more TMS treatments on one day. “% of patients” counts accelerated patients out of the unique patients in the row; “% of treatments” counts treatments given on those days. Shares are of everything above the breadcrumb; a patient seen in two months or under two payers counts in each, so patient shares can add past 100%.</div></div>`;
+  const TR = TA.tmsPivot(D.recs, t.trend, filt);
+  const trend = used.includes(t.trend) ? '' : `<div class="card"><h2>${t.trend === 'month' ? 'Month over month' : 'Week over week'}</h2>${tmGrid(TR, t.trend, 'tmDrill')}</div>`;
+  const pts = TA.tmsPatients(D.recs, filt);
+  const list = `<div class="card"><h2>Patients <span class="chip mute">${num(pts.length)}</span><span class="sp"></span><button class="btn sm" data-act="tmCopy">Copy list</button></h2><div class="tw" style="max-height:420px"><table><thead><tr><th>Patient</th><th>MRN</th><th>Payer</th><th>Clinic</th><th>Device</th><th class="n">Treatments</th><th class="n">Days</th><th class="n">Accelerated days</th><th>First</th><th>Last</th></tr></thead><tbody>
+    ${pts.slice(0, 400).map(p => `<tr><td>${code(p.code)}${p.accelDays ? ' ' + pillOf('warn', 'Accelerated') : ''}</td><td>${esc(p.mrn)}</td><td>${esc(p.payers)}</td><td>${esc(p.locs)}</td><td>${esc(p.devices)}</td><td class="n">${num(p.treatments)}</td><td class="n">${num(p.days)}</td><td class="n">${p.accelDays || ''}</td><td>${TE.mdy(TE.parseDate(p.first))}</td><td>${TE.mdy(TE.parseDate(p.last))}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">None.</td></tr>'}
+    </tbody></table></div>${pts.length > 400 ? `<div class="small muted">First 400 of ${num(pts.length)}; the HTML export has them all.</div>` : ''}</div>`;
+  const rm = regionMap(), edits = S.rgEdit || (S.rgEdit = {});
+  const regions = `<details class="card"${rm.size ? '' : ' open'}><summary><b>Regions</b> <span class="small muted">${rm.size ? `${num(rm.size)} clinics assigned` : 'none assigned yet: every clinic shows as Unassigned'}</span></summary>
+    <div class="small muted" style="margin:6px 0">The NextGen report has no region, so it comes from the Clinic Regions tab (Location, Region). Type a region beside each location and save.</div>
+    <div class="tw"><table><thead><tr><th>Location</th><th>Region</th></tr></thead><tbody>${[...new Set(D.locs.concat([...rm.keys()]))].sort().map(l => `<tr><td>${esc(l)}</td><td><input data-rg="${esc(l)}" value="${esc(edits[l] != null ? edits[l] : rm.get(l) || '')}" placeholder="e.g. Bay Area" style="width:180px"></td></tr>`).join('')}</tbody></table></div>
+    <div class="row" style="margin-top:8px"><button class="btn sm primary" data-act="rgSave">Save regions</button></div></details>`;
+  return form + crumbs + k + grid + trend + list + regions;
+}
+async function rgSave(){
+  if (S.SE) throw new Error('This is a clinic file from Sohar, so a new tab can’t be added.');
+  const m = regionMap(); for (const [l, g] of Object.entries(S.rgEdit || {})){ if (String(g).trim()) m.set(l, String(g).trim()); else m.delete(l); }
+  busy(true, 'Saving regions…'); await S.store.writeSheet(SHEETS.rg, [['Location', 'Region']].concat([...m.entries()].sort()), { keepFormat: true }); busy(false);
+  S.rgEdit = {}; S.TMA = null; toast('ok', `Saved ${m.size} clinic region${m.size === 1 ? '' : 's'}.`); await reload();
+}
+// The interactive report: every patient-day (LASFIR, MRN, payer, clinic, region, device), and the same grouping and drill-down as the
+// pane (TA.tmsPivot is copied in as is). Opens in any browser, nothing to install. LASFIR codes and MRNs: MHS OneDrive or SharePoint only.
+function tmsReportHtml(){
+  const t = tmsState(), D = tmsData();
+  const data = JSON.stringify(D.recs.map(r => [r.k, r.code, r.mrn, r.date, r.month, r.week, r.loc, r.region, r.payer, r.device, r.n, r.accel])).replace(/</g, '\\u003c');
+  const css = `:root{--bg:#F3F4F1;--s:#fff;--s2:#E9EBE6;--s3:#F7F8F5;--ink:#1B211F;--mu:#66706B;--ac:#1E6B59;--acs:#DDEDE6;--wa:#8F5400;--was:#FAE9CF}
+*{box-sizing:border-box}body{font:14px/1.45 "IBM Plex Sans","Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);margin:0;padding:24px;font-variant-numeric:tabular-nums}
+h1{font-size:24px;margin:0 0 2px;letter-spacing:-.02em}.sub{color:var(--mu);margin:0 0 16px}.card{background:var(--s);border-radius:16px;box-shadow:0 1px 2px rgba(16,24,20,.05),0 12px 32px -14px rgba(16,24,20,.14);padding:16px 18px;margin:0 0 14px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:end}label{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:3px}select,input{font:inherit;border:1.5px solid var(--s2);border-radius:10px;padding:6px 10px;background:var(--s);color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:0 0 14px}.kpi{background:var(--s);border-radius:14px;box-shadow:0 1px 2px rgba(16,24,20,.05),0 12px 32px -14px rgba(16,24,20,.14);padding:12px 14px}.kpi .l{color:var(--mu);font-size:13px}.kpi .v{font-size:24px;font-weight:600}.kpi .s{color:var(--mu);font-size:12.5px}
+.crumbs{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 12px}.chip{border:0;border-radius:12px;padding:3px 10px;font:600 12.5px/1.4 inherit;background:var(--s2);color:var(--ink);cursor:pointer}.chip.on{background:var(--acs);color:var(--ac)}.chip.w{background:var(--was);color:var(--wa);cursor:default}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:6px 8px;border-bottom:1px solid var(--s2);text-align:left;white-space:nowrap}th{color:var(--mu);font-weight:600;cursor:pointer;user-select:none}td.n,th.n{text-align:right}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--s3)}tr.tot td{border-top:2px solid var(--s2)}.barc{position:relative}.barc i{position:absolute;left:0;top:4px;bottom:4px;background:var(--acs);border-radius:4px;z-index:0}.barc span{position:relative}
+.tw{overflow:auto;max-height:560px}h2{font-size:15px;margin:0 0 10px}.muted{color:var(--mu);font-size:12.5px}@media print{body{background:#fff;padding:0}.card,.kpi{box-shadow:none;border:1px solid var(--s2)}.bar,#q{display:none}.tw{max-height:none}}`;
+  const js = `const F=['k','code','mrn','date','month','week','loc','region','payer','device','n','accel'];const RECS=${data}.map(a=>Object.fromEntries(F.map((f,i)=>[f,a[i]])));
+const tmsPivot=${TA.tmsPivot.toString()};
+const DIMS=${JSON.stringify(TA.TMS_DIMS)};const ORDER=${JSON.stringify(TMS_ORDER)};
+const st={by:${JSON.stringify(t.by)},trend:${JSON.stringify(t.trend)},drill:${JSON.stringify(t.drill)},q:''};
+const $=s=>document.querySelector(s),esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+const pct=x=>x==null?'—':Math.round(x*100)+'%',num=x=>Number(x).toLocaleString('en-US'),dn=k=>(DIMS.find(d=>d[0]===k)||[k,k])[1];
+const lab=(by,k)=>by==='month'&&/^\\d{4}-\\d{2}$/.test(k)?new Date(+k.slice(0,4),+k.slice(5)-1,1).toLocaleString('en-US',{month:'short',year:'numeric'}):by==='week'&&/^\\d{4}-\\d{2}-\\d{2}$/.test(k)?'Week of '+(+k.slice(5,7))+'/'+(+k.slice(8))+'/'+k.slice(0,4):k;
+const filt=()=>Object.fromEntries(st.drill.map(x=>[x.by,x.key]));
+function grid(P,by){const mx=Math.max(1,...P.rows.map(r=>r.treatments));return '<div class="tw"><table><thead><tr><th>'+esc(dn(by))+'</th><th class="n">Patients</th><th class="n">Accelerated</th><th class="n">% of patients</th><th class="n">Treatments</th><th class="n">On accelerated days</th><th class="n">% of treatments</th><th class="n">Share of patients</th><th class="n">Share of treatments</th></tr></thead><tbody>'+
+P.rows.map(r=>'<tr class="click" data-by="'+by+'" data-v="'+esc(r.key)+'"><td><b>'+esc(lab(by,r.key))+'</b></td><td class="n">'+num(r.patients)+'</td><td class="n">'+num(r.accelPatients)+'</td><td class="n">'+(r.accelPatients?pct(r.accelPtShare):'—')+'</td><td class="n barc"><i style="width:'+Math.round(r.treatments/mx*100)+'%"></i><span>'+num(r.treatments)+'</span></td><td class="n">'+num(r.accelTreatments)+'</td><td class="n">'+(r.accelTreatments?pct(r.accelTxShare):'—')+'</td><td class="n">'+pct(r.ptShare)+'</td><td class="n">'+pct(r.txShare)+'</td></tr>').join('')+
+(P.rows.length>1?'<tr class="tot"><td><b>Total</b></td><td class="n"><b>'+num(P.total.patients)+'</b></td><td class="n"><b>'+num(P.total.accelPatients)+'</b></td><td class="n">'+pct(P.total.accelPtShare)+'</td><td class="n"><b>'+num(P.total.treatments)+'</b></td><td class="n"><b>'+num(P.total.accelTreatments)+'</b></td><td class="n">'+pct(P.total.accelTxShare)+'</td><td></td><td></td></tr>':'')+'</tbody></table></div>';}
+function patients(){const f=filt(),fk=Object.keys(f),m=new Map();for(const r of RECS){if(!fk.every(k=>String(r[k])===String(f[k])))continue;let p=m.get(r.k);if(!p){p={code:r.code,mrn:r.mrn,pay:new Set(),loc:new Set(),dev:new Set(),tx:0,days:0,ad:0,first:r.date,last:r.date};m.set(r.k,p);}p.pay.add(r.payer);p.loc.add(r.loc);p.dev.add(r.device);p.tx+=r.n;p.days++;p.ad+=r.accel;if(r.date<p.first)p.first=r.date;if(r.date>p.last)p.last=r.date;}
+return [...m.values()].sort((a,b)=>b.ad-a.ad||b.tx-a.tx||a.code.localeCompare(b.code));}
+function draw(){const used=st.drill.map(x=>x.by);if(used.includes(st.by))st.by=ORDER.find(k=>!used.includes(k))||st.by;const P=tmsPivot(RECS,st.by,filt()),T=P.total;
+$('#by').innerHTML=DIMS.filter(d=>!used.includes(d[0])).map(d=>'<option value="'+d[0]+'"'+(d[0]===st.by?' selected':'')+'>'+d[1]+'</option>').join('');$('#trend').value=st.trend;
+$('#crumbs').innerHTML=['<button class="chip'+(st.drill.length?'':' on')+'" data-i="0">All TMS</button>'].concat(st.drill.map((x,i)=>'<button class="chip'+(i===st.drill.length-1?' on':'')+'" data-i="'+(i+1)+'">'+esc(dn(x.by))+': '+esc(lab(x.by,x.key))+'</button>')).join(' › ');
+$('#kpis').innerHTML=[['Treatments',num(T.treatments),num(T.accelTreatments)+' on accelerated days ('+pct(T.accelTxShare)+')'],['Unique patients',num(T.patients),num(T.accelPatients)+' accelerated ('+pct(T.accelPtShare)+')'],['Treatments a patient',T.patients?(T.treatments/T.patients).toFixed(1):'—',num(T.days)+' patient-days'],['Accelerated days',num(T.accelDays),'2+ treatments in a day']].map(k=>'<div class="kpi"><div class="l">'+k[0]+'</div><div class="v">'+k[1]+'</div><div class="s">'+k[2]+'</div></div>').join('');
+$('#g1h').textContent='By '+dn(st.by).toLowerCase();$('#g1').innerHTML=grid(P,st.by);
+const tr=used.includes(st.trend);$('#trc').style.display=tr?'none':'';if(!tr){$('#g2h').textContent=st.trend==='month'?'Month over month':'Week over week';$('#g2').innerHTML=grid(tmsPivot(RECS,st.trend,filt()),st.trend);}
+const q=st.q.toLowerCase(),ps=patients().filter(p=>!q||[p.code,p.mrn,...p.pay,...p.loc,...p.dev].join(' ').toLowerCase().includes(q));
+$('#pn').textContent=ps.length;$('#pl').innerHTML='<table><thead><tr><th>Patient</th><th>MRN</th><th>Payer</th><th>Clinic</th><th>Device</th><th class="n">Treatments</th><th class="n">Days</th><th class="n">Accelerated days</th><th>First</th><th>Last</th></tr></thead><tbody>'+ps.map(p=>'<tr><td>'+esc(p.code)+(p.ad?' <span class="chip w">Accelerated</span>':'')+'</td><td>'+esc(p.mrn)+'</td><td>'+esc([...p.pay].join(', '))+'</td><td>'+esc([...p.loc].join(', '))+'</td><td>'+esc([...p.dev].join(', '))+'</td><td class="n">'+p.tx+'</td><td class="n">'+p.days+'</td><td class="n">'+(p.ad||'')+'</td><td>'+p.first+'</td><td>'+p.last+'</td></tr>').join('')+'</tbody></table>';}
+document.addEventListener('click',e=>{const r=e.target.closest('tr.click');if(r){st.drill.push({by:r.dataset.by,key:r.dataset.v});draw();scrollTo(0,0);return;}const c=e.target.closest('#crumbs .chip');if(c){st.drill=st.drill.slice(0,+c.dataset.i);draw();return;}
+const h=e.target.closest('#pl th');if(h){const t=h.closest('table'),i=[...h.parentNode.children].indexOf(h),b=t.tBodies[0],rs=[...b.rows],d=h.dataset.d==='a'?'d':'a';h.dataset.d=d;rs.sort((x,y)=>{const a=x.cells[i].textContent,c2=y.cells[i].textContent,na=parseFloat(a),nc=parseFloat(c2);const v=!isNaN(na)&&!isNaN(nc)?na-nc:a.localeCompare(c2);return d==='a'?v:-v});rs.forEach(x=>b.appendChild(x));}});
+$('#by').onchange=e=>{st.by=e.target.value;draw();};$('#trend').onchange=e=>{st.trend=e.target.value;draw();};$('#q').oninput=e=>{st.q=e.target.value;draw();};draw();`;
+  const range = `${t.from ? TE.mdy(TE.parseDate(t.from)) : 'start'} – ${t.to ? TE.mdy(TE.parseDate(t.to)) : 'end'}`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TMS access ${stamp()}</title><style>${css}</style></head><body>
+<h1>TMS access</h1><p class="sub">${esc(range)} · ${esc({ booked: 'booked (not cancelled)', kept: 'kept', upcoming: 'upcoming' }[t.status])} treatments · made ${esc(TE.mdy(TE.todaySerial()))}${S.name ? ' by ' + esc(S.name) : ''} · Clinic Template Tool ${esc(APP_VERSION)}. Has LASFIR codes and MRNs: MHS OneDrive or SharePoint only.</p>
+<div class="card bar"><label>Group by<select id="by"></select></label><label>Trend<select id="trend"><option value="month">Month over month</option><option value="week">Week over week</option></select></label><span class="muted" style="flex:1">Click any row to drill in; the chips step back.</span></div>
+<div class="crumbs" id="crumbs"></div><div class="kpis" id="kpis"></div>
+<div class="card"><h2 id="g1h"></h2><div id="g1"></div><p class="muted">Accelerated: 2 or more TMS treatments for one patient on one day. Shares are of everything in the breadcrumb; a patient in two months or under two payers counts in each.</p></div>
+<div class="card" id="trc"><h2 id="g2h"></h2><div id="g2"></div></div>
+<div class="card"><h2>Patients (<span id="pn"></span>)</h2><input id="q" placeholder="Filter by LASFIR, MRN, payer, clinic or device" style="width:100%;margin:0 0 8px"><div class="tw" id="pl"></div></div>
+<script>${js}<\/script></body></html>`;
 }
 
 // ---------- template builder ----------
@@ -1265,8 +1361,8 @@ function reportSections(){
   if (V) out.push({ title: 'Time off & closures', cols: ['Provider', 'Type', 'Dates', 'Time', 'Coverage', 'Status', 'NextGen'], rows: V.rows.map(r => [r.e.closed ? 'Clinic closed' : r.e.provider, r.e.type, TX.datesText(r.e), TX.windowText(r.e), r.e.cov || '', r.e.status, (TX.STATE_PILL[r.state] || [0, r.state])[1]]) });
   if (S.CO) out.push({ title: 'Call-outs', cols: ['LASFIR', 'MRN', 'Visit', 'Provider', 'Because of', 'Status', 'Attempts', 'New visit', 'In NextGen'], rows: S.CO.items.map(i => [i.code, i.mrn, ptoWhen(i.date, i.start), i.prov, `${i.e.type} ${TX.datesText(i.e)}`, i.status, i.attempts, i.newDate != null ? ptoWhen(i.newDate, i.newTime) : '', i.newDate != null ? (i.confirmed ? 'Yes' : 'Not yet') : '']) });
   if (S.WLM && S.WLM.length) out.push({ title: 'Waitlist', cols: ['LASFIR', 'MRN', 'Visit', 'Wants', 'Openings that fit'], rows: S.WLM.map(({ w, hits }) => [w.code, w.mrn, w.visit, `${w.reason} ${w.days.map(d => TO.DAY3[d]).join('/')} ${w.tod}`, hits.map(s => ptoWhen(s.date, s.min)).join('; ')]) });
-  const T = TA.tmsSameDay(S.data.ap.rows, S.data.ref, { asOf: R.asOf });
-  if (T.days.length) out.push({ title: 'TMS same-day', cols: ['LASFIR', 'Day', 'Treatments', 'Payer', 'Clinic'], rows: T.days.map(x => [x.code, TE.mdy(x.date), x.n, x.payer, x.loc]) });
+  const TM = TA.tmsAccess(S.data.ap.rows, S.data.ref, { asOf: R.asOf, region: regionMap() });
+  if (TM.recs.length){ const P = TA.tmsPivot(TM.recs, 'loc', {}); out.push({ title: 'TMS access by clinic', cols: ['Clinic', 'Patients', 'Accelerated patients', '% of patients', 'Treatments', 'On accelerated days', '% of treatments'], rows: P.rows.map(r => [r.key, r.patients, r.accelPatients, Math.round((r.accelPtShare || 0) * 100) + '%', r.treatments, r.accelTreatments, Math.round((r.accelTxShare || 0) * 100) + '%']) }); }
   return out;
 }
 function download(name, blob){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
@@ -1785,7 +1881,7 @@ function render(){
     ${se ? seHeadHTML() : S.R && !NO_FILTERS.includes(view) ? filtersHTML() : ''}<main>${body}</main></div></div>`;
 }
 // views with their own inputs: the page filters (dates, location, provider, service line) don't apply
-const NO_FILTERS = ['setup', 'pto', 'exceptions', 'builder', 'callouts', 'contract'];
+const NO_FILTERS = ['setup', 'pto', 'exceptions', 'builder', 'callouts', 'contract', 'tmsday'];
 // the rail: every view under its group (wide), or one button per group (the narrow pane, with the group's views as pills below)
 function railHTML(view){
   const groups = navGroups(); const cur = groups.find(g => g.views.includes(view));
@@ -1853,7 +1949,11 @@ document.addEventListener('click', async e => {
     else if (act === 'coNoteSave'){ const note = $('#coNoteText').value.trim(); closeModal(); await coSet(a.dataset.k, { note }, 'Note saved.'); }
     else if (act === 'coWl') coWlFrom(a.dataset.k);
     else if (act === 'copyCo'){ const X = S.CO; const list = X.items.filter(i => i.status === 'To reschedule' || i.status === 'Unsuccessful'); await copyTable('Call-outs: visits to reschedule', [['Pat Name', i => i.code], ['MRN', i => i.mrn], ['Visit', i => ptoWhen(i.date, i.start)], ['Provider', i => i.prov], ['Visit type', i => i.event], ['Because of', i => `${i.e.type} ${TX.datesText(i.e)}`], ['Status', i => i.status], ['Attempts', i => i.attempts]], list, `Copied ${list.length} visits.`); }
-    else if (act === 'copyTms'){ const T = S.TMS; await copyTable('TMS: two or more treatments on one day', [['Pat Name', x => x.code], ['Day', x => TE.mdy(x.date)], ['Treatments', x => x.n], ['Times', x => x.times.map(m => TE.hhmm(m)).join(', ')], ['Payer', x => x.payer], ['Clinic', x => x.loc]], T.days, `Copied ${T.days.length} patient days.`); }
+    else if (act === 'tmDrill'){ const t = tmsState(); t.drill.push({ by: a.dataset.by, key: a.dataset.v }); render(); window.scrollTo(0, 0); }
+    else if (act === 'tmCrumb'){ const t = tmsState(); t.drill = t.drill.slice(0, +a.dataset.i); render(); }
+    else if (act === 'tmExport'){ download(`TMS access ${stamp()}.html`, new Blob([tmsReportHtml()], { type: 'text/html' })); toast('ok', 'Saved. Open it in any browser to group, drill in and filter. It has LASFIR codes and MRNs: keep it in MHS OneDrive or SharePoint.', 9000); }
+    else if (act === 'tmCopy'){ const pts = TA.tmsPatients(tmsData().recs, tmFilt()); await copyTable('TMS patients', [['Pat Name', p => p.code], ['MRN', p => p.mrn], ['Payer', p => p.payers], ['Clinic', p => p.locs], ['Device', p => p.devices], ['Treatments', p => p.treatments], ['Accelerated days', p => p.accelDays]], pts, `Copied ${pts.length} patients.`); }
+    else if (act === 'rgSave') await rgSave();
     else if (act === 'wlDay'){ const d = +a.dataset.v, f = S.wlf; f.days = f.days.includes(d) ? f.days.filter(x => x !== d) : f.days.concat([d]); render(); }
     else if (act === 'wlAdd') await wlAdd();
     else if (act === 'wlSet'){ const list = S.WL.map(w => w.id === a.dataset.id ? Object.assign({}, w, { status: a.dataset.v }) : w); await wlWrite(list, a.dataset.v === 'Removed' ? 'Removed from the waitlist.' : `Marked ${a.dataset.v.toLowerCase()}.`); }
@@ -1896,6 +1996,8 @@ document.addEventListener('input', e => { const t = e.target; if (t.dataset && t
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.dataset.f){ S.f[t.dataset.f] = t.value; run(); render(); return; }
+  if (t.dataset.tm){ const st = tmsState(); st[t.dataset.tm] = t.value; if (t.dataset.tm !== 'by' && t.dataset.tm !== 'trend') S.TMA = null; render(); return; }
+  if (t.dataset.rg != null){ S.rgEdit[t.dataset.rg] = t.value; return; }
   if (t.dataset.dm){ S.dm[t.dataset.dm] = t.value; render(); return; }
   if (t.dataset.bd){ S.bd[t.dataset.bd] = t.value; render(); return; }
   if (t.dataset.ck){ S.ck[t.dataset.ck] = t.value; render(); return; }

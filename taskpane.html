@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="connect-src 'self'">
 <title>Clinic Template Tool</title>
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-<link rel="stylesheet" href="dev-updates.css?v=1.5.0">
+<link rel="stylesheet" href="dev-updates.css?v=1.6.0">
 <style>
 /* 1.5.0: the MHS tracker design language (IVK Tracker: IBM Plex Sans, tokens, rail, cards, pills). Light by default; dark follows
    Windows until someone picks (html[data-theme]). The older names (--surface2, --line, --ok, --bad) map onto the IVK tokens. */
@@ -101,6 +101,7 @@ th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left;white-
 th{font-size:12.5px;color:var(--muted);font-weight:600;position:sticky;top:0;background:var(--surface);cursor:pointer}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 tr.tot td{font-weight:700;border-top:2px solid var(--line)}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--surface-3)}
 .bar-cell{position:relative}
 .bar-cell i{position:absolute;left:0;top:4px;bottom:4px;background:var(--bar,var(--q1));border-radius:0 4px 4px 0;z-index:0}
 .bar-cell span{position:relative;z-index:1}
@@ -218,20 +219,20 @@ table.bgrid td.bcell.chg{box-shadow:inset 0 0 0 2px var(--accent)}
 <div id="busy" hidden><div id="busyMsg">Working…</div></div>
 <div id="toast"></div>
 <div id="tip" class="tip" hidden></div>
-<script src="engine.js?v=1.5.0"></script>
-<script src="cadence.js?v=1.5.0"></script>
-<script src="pto.js?v=1.5.0"></script>
-<script src="exceptions.js?v=1.5.0"></script>
-<script src="access.js?v=1.5.0"></script>
-<script src="builder.js?v=1.5.0"></script>
-<script src="callouts.js?v=1.5.0"></script>
-<script src="payer-rules.js?v=1.5.0"></script>
-<script src="core.js?v=1.5.0"></script>
-<script src="rules.js?v=1.5.0"></script>
-<script src="fees.js?v=1.5.0"></script>
-<script src="pricing.js?v=1.5.0"></script>
-<script src="lookup.js?v=1.5.0"></script>
-<script src="dev-updates.js?v=1.5.0"></script>
-<script src="app.js?v=1.5.0"></script>
+<script src="engine.js?v=1.6.0"></script>
+<script src="cadence.js?v=1.6.0"></script>
+<script src="pto.js?v=1.6.0"></script>
+<script src="exceptions.js?v=1.6.0"></script>
+<script src="access.js?v=1.6.0"></script>
+<script src="builder.js?v=1.6.0"></script>
+<script src="callouts.js?v=1.6.0"></script>
+<script src="payer-rules.js?v=1.6.0"></script>
+<script src="core.js?v=1.6.0"></script>
+<script src="rules.js?v=1.6.0"></script>
+<script src="fees.js?v=1.6.0"></script>
+<script src="pricing.js?v=1.6.0"></script>
+<script src="lookup.js?v=1.6.0"></script>
+<script src="dev-updates.js?v=1.6.0"></script>
+<script src="app.js?v=1.6.0"></script>
 </body>
 </html>

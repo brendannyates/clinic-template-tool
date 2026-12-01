@@ -87,5 +87,64 @@
       byLocPayer: group(d => `${d.loc || '(blank)'} · ${d.payer || '(blank)'}`), byWeek: group(d => TE.weekStart(d.date)).sort((x, y) => +x.key - +y.key) };
   }
 
-  return { demand, tmsSameDay, LIVE };
+  // ---------- TMS access ----------
+  // The device a treatment ran on, from the chair (resource) name or the event: MagV(enture), NeuroStar, BrainsWay, ...
+  const DEVICES = [[/mag\s*v|magventure/i, 'MagV'], [/neuro\s*star/i, 'NeuroStar'], [/brains\s*way|deep\s*tms|\bh7\b/i, 'BrainsWay'], [/apollo/i, 'Apollo'], [/cloud\s*tms/i, 'CloudTMS'], [/nexstim/i, 'Nexstim']];
+  const deviceOf = (...t) => { for (const s of t){ for (const [re, n] of DEVICES) if (re.test(String(s || ''))) return n; } return 'Other'; };
+  // rows: TE.parseAppts rows; ref: Ref tab rows. o: { from, to, status: 'booked' (not cancelled) | 'kept' | 'upcoming', asOf, region: Map location -> region }
+  // One record per patient per day: n treatments that day; accelerated = 2 or more on the day.
+  function tmsAccess(rows, ref, o = {}){
+    const R = TE.buildRef(ref || []); const memo = new Map(); const st = o.status || 'booked';
+    const isTx = a => { let c = memo.get(a.event); if (!c){ c = TE.classify(R, a.event); memo.set(a.event, c); } return c.kind === 'pt' && /\btms\b/i.test(c.sl) && c.role === 'treatment'; };
+    const ok = a => st === 'kept' ? a.status === 'Kept' : st === 'upcoming' ? a.status === 'Expected' && (o.asOf == null || a.date >= o.asOf) : a.status !== 'Cancelled';
+    const by = new Map();
+    for (const a of rows || []){
+      if (!ok(a) || !isTx(a)) continue;
+      if (o.from != null && a.date < o.from) continue; if (o.to != null && a.date > o.to) continue;
+      const k = a.mrn ? 'm:' + lc(a.mrn) : a.pt ? 'n:' + lc(a.pt) : ''; if (!k) continue;
+      const kk = k + '|' + a.date; if (!by.has(kk)) by.set(kk, []); by.get(kk).push(a);
+    }
+    const recs = [];
+    for (const [kk, list] of by){
+      const a = list[0], k = kk.split('|')[0], loc = a.loc || '(blank)';
+      const day = TE.iso(a.date);
+      const devs = list.map(x => deviceOf(x.prov, x.event)); const device = devs.sort((x, y) => devs.filter(d => d === y).length - devs.filter(d => d === x).length)[0];
+      recs.push({ k, code: TE.lasfir(a.pt), mrn: String(a.mrn || ''), date: day, month: day.slice(0, 7), week: TE.iso(TE.weekStart(a.date)),
+        loc, region: (o.region && o.region.get(loc)) || 'Unassigned', payer: (list.find(x => x.payer) || {}).payer || '(blank)', device, n: list.length, accel: list.length >= 2 ? 1 : 0 });
+    }
+    recs.sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : x.code.localeCompare(y.code));
+    return { recs, locs: [...new Set(recs.map(r => r.loc))].sort() };
+  }
+  // Group records by one field, within filters { field: value }. Standalone (no TE): the exported HTML report runs this same code.
+  // Per group: unique patients, accelerated patients (2+ treatments on any day in the group), treatments, treatments on accelerated days,
+  // patient-days; shares of the filtered total. A patient can sit in more than one group (two months, two payers), so patient shares can add past 100%.
+  function tmsPivot(recs, by, filt){
+    const f = filt || {}, fk = Object.keys(f);
+    const keep = recs.filter(r => fk.every(k => String(r[k]) === String(f[k])));
+    const blank = key => ({ key, pts: new Set(), acc: new Set(), tx: 0, atx: 0, days: 0, adays: 0 });
+    const tot = blank('Total'), g = new Map();
+    for (const r of keep){
+      const key = String(r[by] == null || r[by] === '' ? '(blank)' : r[by]);
+      let x = g.get(key); if (!x){ x = blank(key); g.set(key, x); }
+      for (const t of [x, tot]){ t.pts.add(r.k); t.tx += r.n; t.days++; if (r.accel){ t.acc.add(r.k); t.atx += r.n; t.adays++; } }
+    }
+    const fin = x => ({ key: x.key, patients: x.pts.size, accelPatients: x.acc.size, treatments: x.tx, accelTreatments: x.atx, days: x.days, accelDays: x.adays,
+      accelPtShare: x.pts.size ? x.acc.size / x.pts.size : null, accelTxShare: x.tx ? x.atx / x.tx : null });
+    const total = fin(tot);
+    const rows = [...g.values()].map(fin).map(r => Object.assign(r, { ptShare: total.patients ? r.patients / total.patients : null, txShare: total.treatments ? r.treatments / total.treatments : null }));
+    if (by === 'month' || by === 'week' || by === 'date') rows.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    else rows.sort((a, b) => b.treatments - a.treatments || (a.key < b.key ? -1 : 1));
+    return { rows, total, n: keep.length };
+  }
+  // the patients inside filters, one row each
+  function tmsPatients(recs, filt){
+    const f = filt || {}, fk = Object.keys(f); const m = new Map();
+    for (const r of recs){ if (!fk.every(k => String(r[k]) === String(f[k]))) continue;
+      let p = m.get(r.k); if (!p){ p = { k: r.k, code: r.code, mrn: r.mrn, payers: new Set(), locs: new Set(), devices: new Set(), treatments: 0, days: 0, accelDays: 0, first: r.date, last: r.date }; m.set(r.k, p); }
+      p.payers.add(r.payer); p.locs.add(r.loc); p.devices.add(r.device); p.treatments += r.n; p.days++; p.accelDays += r.accel; if (r.date < p.first) p.first = r.date; if (r.date > p.last) p.last = r.date; }
+    return [...m.values()].map(p => Object.assign(p, { payers: [...p.payers].join(', '), locs: [...p.locs].join(', '), devices: [...p.devices].join(', ') })).sort((a, b) => b.accelDays - a.accelDays || b.treatments - a.treatments || a.code.localeCompare(b.code));
+  }
+  const TMS_DIMS = [['region', 'Region'], ['loc', 'Clinic'], ['payer', 'Payer'], ['device', 'Device'], ['month', 'Month'], ['week', 'Week']];
+
+  return { demand, tmsSameDay, tmsAccess, tmsPivot, tmsPatients, deviceOf, TMS_DIMS, LIVE };
 });

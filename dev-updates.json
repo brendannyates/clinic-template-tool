@@ -1,6 +1,15 @@
 {
   "updates": [
     {
+      "id": "2026-11-30-tms-access",
+      "date": "2026-11-30",
+      "bullets": [
+        "New: Patients → TMS access. Treatments and unique patients with the accelerated mix (2+ treatments a day), by region, clinic, payer, device, month or week. Click any row to drill in.",
+        "New: Export TMS access as an interactive HTML page with the same drill-down and a patient list with MRNs and payers.",
+        "New: Set each clinic's region on the TMS access page (saved on a Clinic Regions tab)."
+      ]
+    },
+    {
       "id": "2026-11-30-planning",
       "date": "2026-11-30",
       "bullets": [
