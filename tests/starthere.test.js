@@ -56,7 +56,7 @@ test('a Start Here workbook loads like any workbook: no SE Info, the Appointment
   const els = {};
   const sandbox = { console, setTimeout: (f, ms) => { const h = setTimeout(f, ms); if (h.unref) h.unref(); return h; }, clearTimeout, Excel: { run: (fn) => fn(ctx) }, Office: undefined, window: {},
     location: { href: 'https://x/taskpane.html', search: '' }, document: { querySelector: (s) => els[s] || (els[s] = el()), querySelectorAll: () => [], addEventListener(){}, createElement: el, head: el() },
-    TE, TC, TP: require('../pto.js'), TX: require('../exceptions.js'), TA: require('../access.js'), TB: require('../builder.js'), TO: require('../callouts.js'), PayerRules: PR, SoharCore: C, SoharRules: R };
+    TE, TC, TP: require('../pto.js'), TX: require('../exceptions.js'), TA: require('../access.js'), TB: require('../builder.js'), TO: require('../callouts.js'), TV: require('../tmspivot.js'), PayerRules: PR, SoharCore: C, SoharRules: R };
   sandbox.self = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8') + '\n;this.__api = { OfficeStore, prepare };', sandbox);
